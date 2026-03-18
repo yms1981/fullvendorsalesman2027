@@ -1,0 +1,110 @@
+name: fullvendorsalesman
+description: "Full Vendor Salesman"
+# The following line prevents the package from being accidentally published to
+# pub.dev using `flutter pub publish`. This is preferred for private packages.
+publish_to: 'none' # Remove this line if you wish to publish to pub.dev
+
+# The following defines the version and build number for your application.
+# A version number is three numbers separated by dots, like 1.2.43
+# followed by an optional build number separated by a +.
+# Both the version and the builder number may be overridden in flutter
+# build by specifying --build-name and --build-number, respectively.
+# In Android, build-name is used as versionName while build-number used as versionCode.
+# Read more about Android versioning at https://developer.android.com/studio/publish/versioning
+# In iOS, build-name is used as CFBundleShortVersionString while build-number is used as CFBundleVersion.
+# Read more about iOS versioning at
+# https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
+# In Windows, build-name is used as the major, minor, and patch parts
+# of the product and file versions while build-number is used as the build suffix.
+version: 1.0.3+3
+
+
+environment:
+  sdk: '>=3.1.2 <4.0.0'
+
+# Dependencies specify other packages that your package needs in order to work.
+# To automatically upgrade your package dependencies to the latest versions
+# consider running `flutter pub upgrade --major-versions`. Alternatively,
+# dependencies can be manually updated by changing the version numbers below to
+# the latest version available on pub.dev. To see which dependencies have newer
+# versions available, run `flutter pub outdated`.
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  email_validator: ^2.0.1
+  wakelock_plus: 1.2.8
+  cupertino_icons: ^1.0.2
+  flutterlifecyclehooks: ^5.0.0
+  fluttertoast: ^8.2.8
+  http: ^1.2.2
+  shared_preferences: ^2.3.2
+  sqflite: ^2.3.3+1
+  cached_network_image: ^3.3.0
+  dio: ^5.7.0
+  connectivity_plus: ^6.0.5
+  package_info_plus: ^8.0.2
+  url_launcher: ^6.3.0
+  intl: ^0.19.0
+  easy_localization: ^3.0.7
+  decimal: ^3.0.2
+  fl_chart: ^0.68.0
+  auto_size_text: ^3.0.0
+  flutter_local_notifications: ^17.2.2
+  device_info_plus: ^10.1.2
+  workmanager: ^0.5.2
+  path_provider: ^2.1.4
+  audioplayers: ^6.0.0
+#  in_app_update: ^4.2.3
+#  app_version_update: ^5.0.3
+  upgrader: ^11.1.0
+  smooth_page_indicator: ^1.2.0+3
+  zoom_pinch_overlay: ^1.4.3
+  uuid: ^4.5.0
+  flutter_map: ^7.0.2
+  latlong2: ^0.9.1
+  pdf: ^3.11.3
+  image_picker: ^1.0.7
+  signature: ^5.5.0
+  permission_handler: ^11.4.0
+  open_file: ^3.5.10
+  flutter_animate: ^4.5.2
+  flutter_svg: ^2.0.9
+  share_plus: ^11.0.0
+  google_fonts: ^6.1.0
+  shimmer: ^3.0.0
+  flutter_rating_bar: ^4.0.1
+  camera: ^0.10.5+9
+  flutter_secure_storage: ^9.0.0
+  barcode_widget: ^2.0.4
+  printing: ^5.14.2
+  
+  
+  #geolocator: ^10.1.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+  flutter_launcher_icons: ^0.14.3
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/
+    - assets/icon/
+    - assets/flags/
+    - assets/images/
+    - assets/raw/
+    - assets/translations/
+    - assets/audio/
+    - assets/images/truck.png
+    - assets/fonts/Roboto-Regular.ttf
+    - assets/fonts/Roboto-Bold.ttf
+
+flutter_launcher_icons:
+  android: "launcher_icon"
+  ios: true
+  image_path: "assets/icon/logo.png"
+  min_sdk_android: 30

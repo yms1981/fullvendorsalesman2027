@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Generador de Iconos - Mi Negocio</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: #f5f5f5;
+        }
+        .container {
+            background: white;
+            padding: 30px;
+            border-radius: 10px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        .icon-preview {
+            text-align: center;
+            margin: 20px 0;
+        }
+        .icon {
+            width: 200px;
+            height: 200px;
+            margin: 20px auto;
+            display: block;
+        }
+        .instructions {
+            background: #e3f2fd;
+            padding: 20px;
+            border-radius: 5px;
+            margin: 20px 0;
+        }
+        .download-btn {
+            background: #1976d2;
+            color: white;
+            padding: 10px 20px;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            margin: 5px;
+        }
+        .download-btn:hover {
+            background: #1565c0;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🏪 Generador de Iconos - Mi Negocio</h1>
+        
+        <div class="icon-preview">
+            <h2>Vista Previa del Icono</h2>
+            <svg class="icon" viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                    <linearGradient id="bgGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+                        <stop offset="0%" style="stop-color:#1976D2;stop-opacity:1" />
+                        <stop offset="100%" style="stop-color:#1565C0;stop-opacity:1" />
+                    </linearGradient>
+                    <filter id="glow">
+                        <feGaussianBlur stdDeviation="3" result="coloredBlur"/>
+                        <feMerge> 
+                            <feMergeNode in="coloredBlur"/>
+                            <feMergeNode in="SourceGraphic"/>
+                        </feMerge>
+                    </filter>
+                </defs>
+                
+                <!-- Fondo circular -->
+                <circle cx="256" cy="256" r="240" fill="url(#bgGradient)" stroke="#0D47A1" stroke-width="8"/>
+                
+                <!-- Forma principal de la bolsa/edificio -->
+                <g transform="translate(256, 256)">
+                    <!-- Cuerpo principal de la bolsa -->
+                    <path d="M-60,-40 L-40,-60 L40,-60 L60,-40 L60,60 L-60,60 Z" 
+                          fill="#1976D2" stroke="#FFFFFF" stroke-width="4" filter="url(#glow)"/>
+                    
+                    <!-- Asas curvas superiores -->
+                    <path d="M-50,-60 Q-30,-80 -10,-60 Q10,-80 30,-60" 
+                          fill="none" stroke="#1976D2" stroke-width="8" stroke-linecap="round"/>
+                    
+                    <!-- Símbolo U blanco en el centro -->
+                    <path d="M-20,0 Q-20,-20 0,-20 Q20,-20 20,0 L20,30 L-20,30 Z" 
+                          fill="#FFFFFF" stroke="#E3F2FD" stroke-width="2"/>
+                    
+                    <!-- Detalles adicionales -->
+                    <circle cx="0" cy="15" r="3" fill="#1976D2"/>
+                </g>
+            </svg>
+        </div>
+
+        <div class="instructions">
+            <h3>📋 Instrucciones para generar los iconos:</h3>
+            <ol>
+                <li><strong>Descarga el SVG:</strong> Haz clic derecho en el icono de arriba y "Guardar imagen como" → guarda como "icon.svg"</li>
+                <li><strong>Convierte a PNG:</strong> Usa una herramienta online como <a href="https://convertio.co/svg-png/" target="_blank">Convertio</a> o <a href="https://cloudconvert.com/svg-to-png" target="_blank">CloudConvert</a></li>
+                <li><strong>Genera las resoluciones:</strong> Crea versiones de 48x48, 72x72, 96x96, 144x144, y 192x192 píxeles</li>
+                <li><strong>Coloca los archivos:</strong> Guarda cada uno como "ic_launcher.png" en las carpetas correspondientes:
+                    <ul>
+                        <li>48x48 → android/app/src/main/res/mipmap-mdpi/ic_launcher.png</li>
+                        <li>72x72 → android/app/src/main/res/mipmap-hdpi/ic_launcher.png</li>
+                        <li>96x96 → android/app/src/main/res/mipmap-xhdpi/ic_launcher.png</li>
+                        <li>144x144 → android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png</li>
+                        <li>192x192 → android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png</li>
+                    </ul>
+                </li>
+            </ol>
+        </div>
+
+        <div class="instructions">
+            <h3>🛠️ Herramientas recomendadas:</h3>
+            <ul>
+                <li><strong>Online:</strong> <a href="https://convertio.co/svg-png/" target="_blank">Convertio</a>, <a href="https://cloudconvert.com/svg-to-png" target="_blank">CloudConvert</a></li>
+                <li><strong>Desktop:</strong> Inkscape (gratuito), Adobe Illustrator</li>
+                <li><strong>Comando:</strong> Si tienes ImageMagick: <code>convert icon.svg -resize 48x48 ic_launcher.png</code></li>
+            </ul>
+        </div>
+
+        <div class="instructions">
+            <h3>📱 Resoluciones necesarias:</h3>
+            <table border="1" style="width: 100%; border-collapse: collapse;">
+                <tr>
+                    <th>Resolución</th>
+                    <th>Carpeta</th>
+                    <th>Uso</th>
+                </tr>
+                <tr>
+                    <td>48x48 px</td>
+                    <td>mipmap-mdpi</td>
+                    <td>Pantallas de densidad media</td>
+                </tr>
+                <tr>
+                    <td>72x72 px</td>
+                    <td>mipmap-hdpi</td>
+                    <td>Pantallas de alta densidad</td>
+                </tr>
+                <tr>
+                    <td>96x96 px</td>
+                    <td>mipmap-xhdpi</td>
+                    <td>Pantallas de densidad extra alta</td>
+                </tr>
+                <tr>
+                    <td>144x144 px</td>
+                    <td>mipmap-xxhdpi</td>
+                    <td>Pantallas de densidad extra extra alta</td>
+                </tr>
+                <tr>
+                    <td>192x192 px</td>
+                    <td>mipmap-xxxhdpi</td>
+                    <td>Pantallas de densidad extra extra extra alta</td>
+                </tr>
+            </table>
+        </div>
+    </div>
+
+    <script>
+        // Función para descargar el SVG
+        function downloadSVG() {
+            const svg = document.querySelector('svg');
+            const svgData = new XMLSerializer().serializeToString(svg);
+            const svgBlob = new Blob([svgData], {type: 'image/svg+xml;charset=utf-8'});
+            const svgUrl = URL.createObjectURL(svgBlob);
+            
+            const downloadLink = document.createElement('a');
+            downloadLink.href = svgUrl;
+            downloadLink.download = 'icon.svg';
+            document.body.appendChild(downloadLink);
+            downloadLink.click();
+            document.body.removeChild(downloadLink);
+        }
+
+        // Agregar botón de descarga
+        document.addEventListener('DOMContentLoaded', function() {
+            const button = document.createElement('button');
+            button.textContent = '📥 Descargar SVG';
+            button.className = 'download-btn';
+            button.onclick = downloadSVG;
+            document.querySelector('.icon-preview').appendChild(button);
+        });
+    </script>
+</body>
+</html>
