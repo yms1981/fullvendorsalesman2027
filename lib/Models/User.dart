@@ -1,3 +1,5 @@
+import 'json_parsers.dart';
+
 class User {
   final int? id;
   final String? name;
@@ -37,32 +39,24 @@ class User {
 
   factory User.fromJson(Map<String, dynamic> json) {
     return User(
-      id: json['id'] as int?,
-      name: json['name'] as String?,
-      email: json['email'] as String?,
-      emailVerifiedAt: json['email_verified_at'] != null
-          ? DateTime.parse(json['email_verified_at'] as String)
-          : null,
-      languageId: json['language_id'] as int?,
-      password: json['password'] as String?,
-      image: json['image'] as String?,
-      phone: json['phone'] as String?,
-      cellphone: json['cellphone'] as String?,
-      fax: json['fax'] as String?,
-      twoFactorRecoveryCodes: json['two_factor_recovery_codes'] as String?,
-      twoFactorConfirmedAt: json['two_factor_confirmed_at'] != null
-          ? DateTime.parse(json['two_factor_confirmed_at'] as String)
-          : null,
-      createdAt: json['created_at'] != null
-          ? DateTime.parse(json['created_at'] as String)
-          : null,
-      updatedAt: json['updated_at'] != null
-          ? DateTime.parse(json['updated_at'] as String)
-          : null,
-      deletedAt: json['deleted_at'] != null
-          ? DateTime.parse(json['deleted_at'] as String)
-          : null,
-      token: json['token'] as String?,
+      id: JsonParsers.asInt(json['id']),
+      name: JsonParsers.asString(json['name']),
+      email: JsonParsers.asString(json['email']),
+      emailVerifiedAt: JsonParsers.asDateTime(json['email_verified_at']),
+      languageId: JsonParsers.asInt(json['language_id']),
+      password: JsonParsers.asString(json['password']),
+      image: JsonParsers.resolveUserAvatarUrl(json),
+      phone: JsonParsers.asString(json['phone']),
+      cellphone: JsonParsers.asString(json['cellphone']),
+      fax: JsonParsers.asString(json['fax']),
+      twoFactorRecoveryCodes:
+          JsonParsers.asString(json['two_factor_recovery_codes']),
+      twoFactorConfirmedAt:
+          JsonParsers.asDateTime(json['two_factor_confirmed_at']),
+      createdAt: JsonParsers.asDateTime(json['created_at']),
+      updatedAt: JsonParsers.asDateTime(json['updated_at']),
+      deletedAt: JsonParsers.asDateTime(json['deleted_at']),
+      token: JsonParsers.asString(json['token']),
     );
   }
 

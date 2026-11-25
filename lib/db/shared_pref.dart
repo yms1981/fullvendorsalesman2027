@@ -1,36 +1,64 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// Shared preferences for the FullVendor app
-/// This class is used to store and retrieve data from the shared preferences
-/// of the app.
-///
-/// Shared preferences are used to store data that is required to be persisted
-/// with key-value pairs. This data is stored in the device's local storage.
+/// Shared preferences for the FullVendor app.
+/// Sensitive values (password, token) are stored in [FlutterSecureStorage]
+/// with an in-memory cache for synchronous access after [init].
 class fullvendorsalesmanSharedPref {
   static final fullvendorsalesmanSharedPref _instance =
       fullvendorsalesmanSharedPref._internal();
   static fullvendorsalesmanSharedPref get instance => _instance;
   fullvendorsalesmanSharedPref._internal();
+
   SharedPreferences? _sharedPref;
+  static const FlutterSecureStorage _secure = FlutterSecureStorage(
+    aOptions: AndroidOptions(encryptedSharedPreferences: true),
+  );
+
+  String _cachedPassword = '';
+  String _cachedToken = '';
+  String _cachedMyToken = '';
+  String _cachedAppSalesmanApiKey = '';
+
+  /// Default AppSalesman X-Api-Key (orderListCompany, etc.).
+  static const String defaultAppSalesmanApiKey =
+      'f008aa014308059be6c1c20ed70a006e';
 
   SharedPreferences _sharedPreferences() {
-    if (_sharedPref == null) init();
+    if (_sharedPref == null) {
+      throw StateError(
+          'fullvendorsalesmanSharedPref.init() must be called before use');
+    }
     return _sharedPref!;
   }
 
+  /// Clave de prefs aislada por usuario (evita cruzar cliente/config entre logins).
+  String _userScopedKey(String base, {int? forUserId}) {
+    final uid = forUserId ?? (userId ?? 0);
+    if (uid > 0) return '${base}_u$uid';
+    return base;
+  }
+
   Map<String, dynamic> get defaultCustomer {
-    String? customerString = _sharedPreferences().getString('defaultCustomer');
+    final prefs = _sharedPreferences();
+    final key = _userScopedKey('defaultCustomer');
+    String? customerString = prefs.getString(key);
+    // Legacy global (migración suave)
+    if ((customerString == null || customerString.isEmpty) &&
+        key != 'defaultCustomer') {
+      customerString = prefs.getString('defaultCustomer');
+    }
     if (customerString == null || customerString.isEmpty) return {};
-    return jsonDecode(
-        _sharedPreferences().getString('defaultCustomer') ?? '{}');
+    return jsonDecode(customerString);
   }
 
   Map<String, dynamic> get logindatamodel {
     String? customerString = _sharedPreferences().getString('logindatamodel');
     if (customerString == null || customerString.isEmpty) return {};
-    return jsonDecode(_sharedPreferences().getString('logindatamodel') ?? '{}');
+    return jsonDecode(customerString);
   }
 
   int get syncDbVersion => _sharedPreferences().getInt('dbVersion') ?? 1;
@@ -42,7 +70,7 @@ class fullvendorsalesmanSharedPref {
   }
 
   set parteId(String sparteId) {
-    _sharedPreferences().setString('parteId', parteId);
+    _sharedPreferences().setString('parteId', sparteId);
   }
 
   bool get isOnService => _sharedPreferences().getBool('isOnService') ?? true;
@@ -74,7 +102,33 @@ class fullvendorsalesmanSharedPref {
   }
 
   set defaultCustomer(Map<dynamic, dynamic> customer) {
-    _sharedPreferences().setString('defaultCustomer', jsonEncode(customer));
+    final prefs = _sharedPreferences();
+    final key = _userScopedKey('defaultCustomer');
+    if (customer.isEmpty) {
+      prefs.remove(key);
+      prefs.remove('defaultCustomer');
+      return;
+    }
+    prefs.setString(key, jsonEncode(customer));
+    prefs.remove('defaultCustomer');
+  }
+
+  Future<void> clearDefaultCustomer({int? forUserId}) async {
+    final prefs = _sharedPreferences();
+    await prefs.remove(_userScopedKey('defaultCustomer', forUserId: forUserId));
+    await prefs.remove('defaultCustomer');
+  }
+
+  /// Limpia config de pedido del usuario (cliente, notas, seller cache).
+  Future<void> clearUserOrderConfig({int? forUserId}) async {
+    final prefs = _sharedPreferences();
+    final uid = forUserId ?? (userId ?? 0);
+    await prefs.remove(_userScopedKey('defaultCustomer', forUserId: uid));
+    await prefs.remove(_userScopedKey('orderComment', forUserId: uid));
+    await prefs.remove(_userScopedKey('sellerId', forUserId: uid));
+    await prefs.remove('defaultCustomer');
+    await prefs.remove('orderComment');
+    await prefs.remove('sellerId');
   }
 
   set logindatamodel(Map<dynamic, dynamic> logindatamodel) {
@@ -100,16 +154,37 @@ class fullvendorsalesmanSharedPref {
     _sharedPreferences().setString('imagen', imagen);
   }
 
-  String get password => _sharedPreferences().getString('password') ?? '';
+  /// URL del logo de la compañía (login).
+  String get companyLogo =>
+      _sharedPreferences().getString('companyLogo') ?? '';
 
-  String get token => _sharedPreferences().getString('token') ?? '';
+  set companyLogo(String companyLogo) {
+    _sharedPreferences().setString('companyLogo', companyLogo);
+  }
+
+  /// JSON de formatos moneda/fecha (POST app-salesman/companyFormats).
+  String get companyFormatsJson =>
+      _sharedPreferences().getString('companyFormatsJson') ?? '';
+
+  set companyFormatsJson(String value) {
+    _sharedPreferences().setString('companyFormatsJson', value);
+  }
+
+  String get password => _cachedPassword;
+
+  String get token => _cachedToken;
 
   set password(String password) {
-    _sharedPreferences().setString('password', password);
+    _cachedPassword = password;
+    _secure.write(key: 'password', value: password);
+    // Remove legacy plaintext copy if present.
+    _sharedPreferences().remove('password');
   }
 
   set token(String token) {
-    _sharedPreferences().setString('token', token);
+    _cachedToken = token;
+    _secure.write(key: 'token', value: token);
+    _sharedPreferences().remove('token');
   }
 
   int? get idTecnico => _sharedPreferences().getInt('idTecnico') ?? 0;
@@ -122,6 +197,28 @@ class fullvendorsalesmanSharedPref {
 
   set userId(int? userId) {
     _sharedPreferences().setInt('userId', userId ?? 0);
+  }
+
+  /// id de fila en tabla `sellers` (no confundir con userId). Por usuario.
+  int get sellerId {
+    final prefs = _sharedPreferences();
+    final key = _userScopedKey('sellerId');
+    return prefs.getInt(key) ?? prefs.getInt('sellerId') ?? 0;
+  }
+
+  set sellerId(int value) {
+    final prefs = _sharedPreferences();
+    final key = _userScopedKey('sellerId');
+    prefs.setInt(key, value);
+    prefs.remove('sellerId');
+  }
+
+  /// UUID estable del dispositivo para MobileSync (`/api/v3/movilregister`).
+  String get deviceUuid =>
+      _sharedPreferences().getString('deviceUuid') ?? '';
+
+  set deviceUuid(String value) {
+    _sharedPreferences().setString('deviceUuid', value);
   }
 
   set idTecnico(int? idTecnico) {
@@ -141,12 +238,25 @@ class fullvendorsalesmanSharedPref {
   }
 
   set myToken(String myToken) {
-    _sharedPreferences().setString('myToken', myToken);
+    _cachedMyToken = myToken;
+    _secure.write(key: 'myToken', value: myToken);
+    _sharedPreferences().remove('myToken');
   }
 
   String get userInfo => _sharedPreferences().getString('userInfo') ?? '';
 
-  String get myToken => _sharedPreferences().getString('myToken') ?? '';
+  String get myToken => _cachedMyToken;
+
+  /// X-Api-Key para endpoints app-salesman (sin Bearer).
+  String get appSalesmanApiKey =>
+      _cachedAppSalesmanApiKey.isNotEmpty
+          ? _cachedAppSalesmanApiKey
+          : defaultAppSalesmanApiKey;
+
+  set appSalesmanApiKey(String value) {
+    _cachedAppSalesmanApiKey = value;
+    _secure.write(key: 'appSalesmanApiKey', value: value);
+  }
 
   set userType(String userType) {
     _sharedPreferences().setString('userType', userType);
@@ -160,15 +270,32 @@ class fullvendorsalesmanSharedPref {
 
   bool get isLoggedIn => _sharedPreferences().getBool('isLoggedIn') ?? false;
 
-  String get orderComment =>
-      _sharedPreferences().getString('orderComment') ?? '';
+  /// Forzar sync total en el próximo arranque (p. ej. cambio de compañía).
+  bool get forceTotalSync =>
+      _sharedPreferences().getBool('forceTotalSync') ?? false;
 
-  set orderComment(String orderComment) {
-    _sharedPreferences().setString('orderComment', orderComment);
+  set forceTotalSync(bool value) {
+    _sharedPreferences().setBool('forceTotalSync', value);
   }
 
-  /// variable to store the last date and time, for the database file of the logged in user
-  /// to check if the database file is updated or not.
+  String get orderComment {
+    final prefs = _sharedPreferences();
+    final key = _userScopedKey('orderComment');
+    return prefs.getString(key) ?? prefs.getString('orderComment') ?? '';
+  }
+
+  set orderComment(String orderComment) {
+    final prefs = _sharedPreferences();
+    final key = _userScopedKey('orderComment');
+    if (orderComment.isEmpty) {
+      prefs.remove(key);
+      prefs.remove('orderComment');
+      return;
+    }
+    prefs.setString(key, orderComment);
+    prefs.remove('orderComment');
+  }
+
   set lastDbUpdateCheck(String lastDbUpdateCheck) {
     _sharedPreferences().setString('lastDbUpdateCheck', lastDbUpdateCheck);
   }
@@ -176,9 +303,6 @@ class fullvendorsalesmanSharedPref {
   String get lastDbUpdateCheck =>
       _sharedPreferences().getString('lastDbUpdateCheck') ?? '';
 
-  /// function to initialize the shared preferences
-  /// as this function is time consuming, it is made asynchronous
-  // Propiedad para controlar si mostrar la presentación al iniciar
   bool? get showPresentation {
     return _sharedPreferences().getBool('showPresentation');
   }
@@ -191,12 +315,75 @@ class fullvendorsalesmanSharedPref {
 
   Future<void> init() async {
     _sharedPref = await SharedPreferences.getInstance();
+    await _migrateSecretsFromPrefs();
+    _cachedPassword = await _secure.read(key: 'password') ?? '';
+    _cachedToken = await _secure.read(key: 'token') ?? '';
+    _cachedMyToken = await _secure.read(key: 'myToken') ?? '';
+    _cachedAppSalesmanApiKey =
+        await _secure.read(key: 'appSalesmanApiKey') ?? '';
+    if (_cachedAppSalesmanApiKey.isEmpty) {
+      appSalesmanApiKey = defaultAppSalesmanApiKey;
+    }
   }
 
-  /// function to clear the shared preferences
-  /// this function is used to clear the complete shared preferences
-  /// stored in the device.
+  /// Moves legacy plaintext secrets into secure storage once.
+  Future<void> _migrateSecretsFromPrefs() async {
+    try {
+      final prefs = _sharedPref!;
+      final legacyPassword = prefs.getString('password');
+      if (legacyPassword != null && legacyPassword.isNotEmpty) {
+        await _secure.write(key: 'password', value: legacyPassword);
+        await prefs.remove('password');
+      }
+      final legacyToken = prefs.getString('token');
+      if (legacyToken != null && legacyToken.isNotEmpty) {
+        await _secure.write(key: 'token', value: legacyToken);
+        await prefs.remove('token');
+      }
+      final legacyMyToken = prefs.getString('myToken');
+      if (legacyMyToken != null && legacyMyToken.isNotEmpty) {
+        await _secure.write(key: 'myToken', value: legacyMyToken);
+        await prefs.remove('myToken');
+      }
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('Secret migration failed: $e');
+      }
+    }
+  }
+
+  /// Clears session secrets and login flags (logout).
+  /// No borra cuentas guardadas (`saved_account_pwd_*` / SavedAccounts DB).
+  Future<void> clearSession() async {
+    _cachedPassword = '';
+    _cachedToken = '';
+    _cachedMyToken = '';
+    await _secure.delete(key: 'password');
+    await _secure.delete(key: 'token');
+    await _secure.delete(key: 'myToken');
+
+    final prefs = _sharedPreferences();
+    await prefs.remove('password');
+    await prefs.remove('token');
+    await prefs.remove('myToken');
+    await prefs.remove('userInfo');
+    await prefs.remove('logindatamodel');
+    await prefs.remove('email');
+    await prefs.remove('username');
+    await prefs.remove('imagen');
+    await prefs.remove('companyLogo');
+    await prefs.remove('companyFormatsJson');
+    // Limpiar config de pedido del usuario actual (y claves legacy globales).
+    final uid = prefs.getInt('userId') ?? 0;
+    await clearUserOrderConfig(forUserId: uid);
+    await prefs.setBool('isLoggedIn', false);
+    await prefs.setBool('isOfflineLogin', false);
+    // Conservar userId/companyId solo como referencia de “última sesión”
+    // para detectar cambio de usuario/compañía en el próximo login.
+  }
+
   Future<void> clear() async {
+    await clearSession();
     await _sharedPreferences().clear();
   }
 }

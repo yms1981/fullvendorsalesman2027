@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.0.3+3
+version: 1.0.19+19
 
 
 environment:
@@ -41,24 +41,26 @@ dependencies:
   http: ^1.2.2
   shared_preferences: ^2.3.2
   sqflite: ^2.3.3+1
+  sqflite_common_ffi_web: ^1.0.1
   cached_network_image: ^3.3.0
   dio: ^5.7.0
   connectivity_plus: ^6.0.5
   package_info_plus: ^8.0.2
   url_launcher: ^6.3.0
-  intl: ^0.19.0
+  intl: ^0.20.3
   easy_localization: ^3.0.7
   decimal: ^3.0.2
   fl_chart: ^0.68.0
   auto_size_text: ^3.0.0
   flutter_local_notifications: ^17.2.2
   device_info_plus: ^10.1.2
-  workmanager: ^0.5.2
+  workmanager: 0.9.0
   path_provider: ^2.1.4
   audioplayers: ^6.0.0
 #  in_app_update: ^4.2.3
 #  app_version_update: ^5.0.3
   upgrader: ^11.1.0
+  version: ^3.0.2
   smooth_page_indicator: ^1.2.0+3
   zoom_pinch_overlay: ^1.4.3
   uuid: ^4.5.0
@@ -72,13 +74,15 @@ dependencies:
   flutter_animate: ^4.5.2
   flutter_svg: ^2.0.9
   share_plus: ^11.0.0
-  google_fonts: ^6.1.0
+  google_fonts: 8.2.1
   shimmer: ^3.0.0
   flutter_rating_bar: ^4.0.1
   camera: ^0.10.5+9
   flutter_secure_storage: ^9.0.0
   barcode_widget: ^2.0.4
+  mobile_scanner: ^6.0.11
   printing: ^5.14.2
+  geolocator: ^13.0.2
   
   
   #geolocator: ^10.1.0
@@ -96,6 +100,7 @@ flutter:
     - assets/icon/
     - assets/flags/
     - assets/images/
+    - assets/images/quick_access/
     - assets/raw/
     - assets/translations/
     - assets/audio/
@@ -104,7 +109,9 @@ flutter:
     - assets/fonts/Roboto-Bold.ttf
 
 flutter_launcher_icons:
-  android: "launcher_icon"
+  android: false
   ios: true
-  image_path: "assets/icon/logo.png"
+  image_path: "assets/icon/app_icon.png"
+  remove_alpha_ios: true
+  background_color_ios: "#FFFFFF"
   min_sdk_android: 30

@@ -1,3 +1,5 @@
+import java.util.Properties
+import java.io.FileInputStream
 
 plugins {
     id("com.android.application")
@@ -6,9 +8,15 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+val keystoreProperties = Properties()
+val keystorePropertiesFile = rootProject.file("key.properties")
+if (keystorePropertiesFile.exists()) {
+    keystoreProperties.load(FileInputStream(keystorePropertiesFile))
+}
+
 android {
-    namespace = "com.example.fullvendorsalesman"
-    compileSdk = 35
+    namespace = "com.fullvendorsalesmanv2"
+    compileSdk = 36
     ndkVersion = "29.0.13113456"
 
     compileOptions {
@@ -20,10 +28,12 @@ android {
 
     signingConfigs {
         this.create("release") {
-            storeFile = file("fullvendor.jks") // Cambia a la ubicación real del archivo
-            storePassword = "fullvendor"
-            keyAlias = "fullvendor"
-            keyPassword = "fullvendor"
+            if (keystorePropertiesFile.exists()) {
+                keyAlias = keystoreProperties["keyAlias"] as String
+                keyPassword = keystoreProperties["keyPassword"] as String
+                storeFile = file(keystoreProperties["storeFile"] as String)
+                storePassword = keystoreProperties["storePassword"] as String
+            }
         }
     }
 
@@ -33,13 +43,25 @@ android {
 
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.fullvendorsalesman"
+        applicationId = "com.fullvendorsalesmanv2"
         // You can update the following values to match your application needs.
-        // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = 30
-        targetSdk = 35
+        // For more information, see: https://flutter.dev/to/reference-gradle-config.
+        // minSdk 34 required by current geolocator_android; revisit when upgrading the plugin.
+        minSdk = 34
+        targetSdk = 36
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        ndk {
+            // 16 KB page-size devices are 64-bit only
+            abiFilters += listOf("arm64-v8a", "x86_64")
+        }
+    }
+
+    packaging {
+        jniLibs {
+            // Keep .so uncompressed so AGP can enforce 16 KB ZIP/ELF alignment
+            useLegacyPackaging = false
+        }
     }
 
     buildTypes {

@@ -41,12 +41,17 @@ class Seller_Model {
   });
 
   factory Seller_Model.fromJson(Map<String, dynamic> json) {
-    // Extraer datos del usuario anidado si existe
-    final userData = json['user'] as Map<String, dynamic>?;
-    
+    // Extraer datos del usuario anidado si existe (API sellers a menudo trae user: {...})
+    Map<String, dynamic>? userData;
+    final rawUser = json['user'];
+    if (rawUser is Map) {
+      userData = Map<String, dynamic>.from(rawUser);
+    }
+
     return Seller_Model(
       id: _parseInt(json['id']),
-      userId: _parseInt(json['user_id']),
+      // user_id plano o anidado en user.id
+      userId: _parseInt(json['user_id']) ?? _parseInt(userData?['id']),
       companyId: _parseInt(json['company_id']),
       phoneNumber: _parseString(json['phone_number']),
       cellNumber: _parseString(json['cell_number']),
@@ -58,11 +63,18 @@ class Seller_Model {
       proforma: _parseInt(json['proforma']),
       emailOnSalesmanOrder: _parseInt(json['email_on_salesman_order']),
       deletedAt: _parseDateTime(json['deleted_at']),
-      isDefault: json['isDefault'] == true || json['isDefault'] == 1,
-      userName: userData != null ? _parseString(userData['name']) : null,
-      userEmail: userData != null ? _parseString(userData['email']) : null,
-      userPhone: userData != null ? _parseString(userData['phone']) : null,
-      userCellphone: userData != null ? _parseString(userData['cellphone']) : null,
+      isDefault: json['isDefault'] == true ||
+          json['isDefault'] == 1 ||
+          json['is_default'] == true ||
+          json['is_default'] == 1,
+      userName: _parseString(json['user_name']) ??
+          (userData != null ? _parseString(userData['name']) : null),
+      userEmail: _parseString(json['user_email']) ??
+          (userData != null ? _parseString(userData['email']) : null),
+      userPhone: _parseString(json['user_phone']) ??
+          (userData != null ? _parseString(userData['phone']) : null),
+      userCellphone: _parseString(json['user_cellphone']) ??
+          (userData != null ? _parseString(userData['cellphone']) : null),
     );
   }
 

@@ -1,6 +1,11 @@
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart';
+import 'package:easy_localization/easy_localization.dart';
+import 'package:flutter/material.dart';
+
+import '../Models/Customers.dart';
+import '../application/globalVariables.dart';
+import '../network/apis.dart';
 import 'SyncDatabase.dart';
 
 /// Helper para manejar operaciones del carrito
@@ -88,7 +93,7 @@ class CartHelper {
       final db = await SyncDatabase.database;
       final rows = await db.query('cart_session', where: 'id = 1');
       if (rows.isEmpty) {
-        return {'customer': null, 'group': null};
+        return {'customer': null, 'group': null, 'order_notes': ''};
       }
       final row = rows.first;
       Map<String, dynamic>? customer;
@@ -106,10 +111,113 @@ class CartHelper {
         } catch (_) {}
       }
       final orderNotes = row['order_notes'] as String?;
-      return {'customer': customer, 'group': group, 'order_notes': orderNotes ?? ''};
+      return {
+        'customer': customer,
+        'group': group,
+        'order_notes': orderNotes ?? '',
+      };
     } catch (e) {
       print('❌ Error leyendo cliente/grupo de cart_session: $e');
       return {'customer': null, 'group': null, 'order_notes': ''};
+    }
+  }
+
+  static int? _customerIdFromMap(Map<String, dynamic>? map) {
+    if (map == null || map.isEmpty) return null;
+    final raw = map['customer_id'] ?? map['customerId'] ?? map['id'];
+    if (raw is int) return raw;
+    if (raw is String) return int.tryParse(raw);
+    if (raw is double) return raw.toInt();
+    return null;
+  }
+
+  /// Sesión del carrito + fallback a globals/BD.
+  /// Si recupera el cliente desde globals, lo persiste en `cart_session`
+  /// para que Home y CartForm vean el mismo cliente.
+  static Future<Map<String, dynamic>> getCartCustomerAndGroupResolved() async {
+    final session = await getCartCustomerAndGroup();
+    var customer = session['customer'];
+    var group = session['group'];
+    final orderNotes = session['order_notes']?.toString() ?? '';
+
+    final sessionId = customer is Map<String, dynamic>
+        ? _customerIdFromMap(customer)
+        : null;
+    if (sessionId != null && sessionId > 0) {
+      return {
+        'customer': customer,
+        'group': group,
+        'order_notes': orderNotes,
+      };
+    }
+
+    final globals = GlobalVariables();
+    final fallbackId = globals.tempCustomerId;
+    if (fallbackId == null || fallbackId <= 0) {
+      return {
+        'customer': null,
+        'group': group,
+        'order_notes': orderNotes,
+      };
+    }
+
+    try {
+      final customers = await Apis.instance.getCustomersFromDatabase();
+      Customers? match;
+      if (customers != null) {
+        for (final c in customers) {
+          if (c.customerId == fallbackId) {
+            match = c;
+            break;
+          }
+        }
+      }
+      if (match == null) {
+        return {
+          'customer': null,
+          'group': group,
+          'order_notes': orderNotes,
+        };
+      }
+
+      Map<String, dynamic>? groupJson =
+          group is Map<String, dynamic> ? group : null;
+      final groupId = match.groupId ?? globals.tempCustomerGroupId;
+      if ((groupJson == null || groupJson.isEmpty) &&
+          groupId != null &&
+          groupId > 0) {
+        final groups = await Apis.instance.getCustomerGroupsFromDatabase();
+        if (groups != null) {
+          for (final g in groups) {
+            if (g.groupId == groupId) {
+              groupJson = g.toJson();
+              break;
+            }
+          }
+        }
+      }
+
+      final customerJson = match.toJson();
+      await saveCartCustomerAndGroup(customerJson, groupJson);
+      globals.setOrderCustomer(
+        customerId: match.customerId,
+        groupId: match.groupId ?? groupId,
+        discount: match.discount?.toDouble() ?? globals.tempCustomerDiscount,
+        name: match.companyTitleName,
+      );
+
+      return {
+        'customer': customerJson,
+        'group': groupJson,
+        'order_notes': orderNotes,
+      };
+    } catch (e) {
+      print('⚠️ resolve cart customer: $e');
+      return {
+        'customer': null,
+        'group': group,
+        'order_notes': orderNotes,
+      };
     }
   }
 
@@ -225,20 +333,18 @@ class CartHelper {
     }
   }
 
-  /// Actualiza la cantidad de un producto en el carrito
+  /// Actualiza la cantidad de un producto en el carrito.
+  /// Cantidad 0 se conserva en la lista (se limpia al ir a Order Summary).
   static Future<void> updateQuantity(int proId, int quantity) async {
     try {
       await _ensureCartTable();
       final db = await SyncDatabase.database;
-      if (quantity <= 0) {
-        await removeFromCart(proId);
-        return;
-      }
+      final qty = quantity < 0 ? 0 : quantity;
 
       await db.update(
         'cart',
         {
-          'quantity': quantity,
+          'quantity': qty,
           'updated_at': DateTime.now().toIso8601String(),
         },
         where: 'pro_id = ?',
@@ -248,6 +354,24 @@ class CartHelper {
     } catch (e) {
       print('❌ Error actualizando cantidad: $e');
       rethrow;
+    }
+  }
+
+  /// Quita del carrito los ítems con cantidad 0 (p. ej. al abrir Order Summary).
+  static Future<int> removeZeroQuantityItems() async {
+    try {
+      await _ensureCartTable();
+      final db = await SyncDatabase.database;
+      final deleted = await db.delete(
+        'cart',
+        where: 'quantity <= ?',
+        whereArgs: [0],
+      );
+      if (deleted > 0) await _notifyCartCountChanged();
+      return deleted;
+    } catch (e) {
+      print('❌ Error eliminando ítems en 0: $e');
+      return 0;
     }
   }
 
@@ -340,16 +464,30 @@ class CartHelper {
     }
   }
 
-  /// Obtiene el conteo total de productos en el carrito
+  /// Conteo de productos con cantidad > 0 (badge del carrito).
   static Future<int> getCartCount() async {
     try {
       await _ensureCartTable();
       final db = await SyncDatabase.database;
-      final result = await db.rawQuery('SELECT COUNT(*) as count FROM cart');
+      final result = await db.rawQuery(
+        'SELECT COUNT(*) as count FROM cart WHERE quantity > 0',
+      );
       return result.first['count'] as int;
     } catch (e) {
       print('❌ Error obteniendo conteo del carrito: $e');
       return 0;
+    }
+  }
+
+  /// Quita cliente/grupo de la sesión del carrito (no borra ítems).
+  static Future<void> clearCartCustomerAndGroup() async {
+    try {
+      await _ensureCartSessionTable();
+      final db = await SyncDatabase.database;
+      await db.delete('cart_session');
+    } catch (e) {
+      print('⚠️ clearCartCustomerAndGroup delete: $e');
+      await saveCartCustomerAndGroup(null, null);
     }
   }
 
@@ -361,11 +499,63 @@ class CartHelper {
       final db = await SyncDatabase.database;
       await db.delete('cart');
       await db.delete('cart_session');
+      // Asegurar fila de sesión vacía no queda con JSON viejo
+      await db.delete('cart_session');
       await _notifyCartCountChanged();
+      print('🧹 CartHelper.clearCart — carrito y cliente borrados');
     } catch (e) {
       print('❌ Error limpiando carrito: $e');
       rethrow;
     }
+  }
+
+  /// Si hay ítems en el carrito y el cliente cambia, pregunta antes de vaciar.
+  /// Retorna `true` si se puede continuar el cambio de cliente.
+  static Future<bool> confirmCustomerChangeClearsCart(
+    BuildContext context, {
+    int? currentCustomerId,
+    int? newCustomerId,
+  }) async {
+    if (newCustomerId != null &&
+        currentCustomerId != null &&
+        newCustomerId > 0 &&
+        currentCustomerId > 0 &&
+        newCustomerId == currentCustomerId) {
+      return true;
+    }
+
+    final count = await getCartCount();
+    if (count <= 0) return true;
+    if (!context.mounted) return false;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: Text('change_customer'.tr()),
+        content: Text(
+          'cart_items_will_be_lost'.tr(args: ['$count']),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text('no'.tr()),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: TextButton.styleFrom(
+              foregroundColor: Colors.red,
+            ),
+            child: Text('yes'.tr()),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true) return false;
+
+    await clearCart();
+    return true;
   }
 }
 

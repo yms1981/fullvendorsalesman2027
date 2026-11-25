@@ -1,4 +1,5 @@
 import 'Company.dart';
+import 'json_parsers.dart';
 
 class AppAccess {
   final AdminAccess? admin;
@@ -17,23 +18,30 @@ class AppAccess {
 
   factory AppAccess.fromJson(Map<String, dynamic> json) {
     return AppAccess(
-      admin: json['admin'] != null
-          ? AdminAccess.fromJson(json['admin'] as Map<String, dynamic>)
-          : null,
-      company: json['company'] != null
-          ? CompanyAccess.fromJson(json['company'] as Map<String, dynamic>)
-          : null,
-      marketplace: json['marketplace'] != null
-          ? MarketplaceAccess.fromJson(
-              json['marketplace'] as Map<String, dynamic>)
-          : null,
-      warehouse: json['wharehouse'] != null
-          ? WarehouseAccess.fromJson(json['wharehouse'] as Map<String, dynamic>)
-          : null,
-      salesman: json['salesman'] != null
-          ? SalesmanAccess.fromJson(json['salesman'] as Map<String, dynamic>)
-          : null,
+      admin: _parseModuleAccess(json['admin'], AdminAccess.fromJson),
+      company: _parseModuleAccess(json['company'], CompanyAccess.fromJson),
+      marketplace:
+          _parseModuleAccess(json['marketplace'], MarketplaceAccess.fromJson),
+      warehouse: _parseModuleAccess(
+          json['wharehouse'] ?? json['warehouse'], WarehouseAccess.fromJson),
+      salesman: _parseModuleAccess(json['salesman'], SalesmanAccess.fromJson),
     );
+  }
+
+  static T? _parseModuleAccess<T>(
+    dynamic value,
+    T Function(Map<String, dynamic>) fromJson,
+  ) {
+    if (value == null) return null;
+    final asMap = JsonParsers.asMap(value);
+    if (asMap != null) return fromJson(asMap);
+
+    // Formato corto: "salesman": true / 1
+    final asBool = JsonParsers.asBool(value);
+    if (asBool != null) {
+      return fromJson({'access': asBool});
+    }
+    return null;
   }
 
   Map<String, dynamic> toJson() {
@@ -91,7 +99,7 @@ class AdminAccess {
 
   factory AdminAccess.fromJson(Map<String, dynamic> json) {
     return AdminAccess(
-      access: json['access'] as bool?,
+      access: JsonParsers.asBool(json['access']),
     );
   }
 
@@ -126,10 +134,10 @@ class CompanyAccess {
 
   factory CompanyAccess.fromJson(Map<String, dynamic> json) {
     return CompanyAccess(
-      access: json['access'] as bool?,
+      access: JsonParsers.asBool(json['access']),
       companies: json['companies'] != null
           ? (json['companies'] as List)
-              .map((e) => Company.fromJson(e as Map<String, dynamic>))
+              .map((e) => Company.fromJson(JsonParsers.asMap(e) ?? {}))
               .toList()
           : null,
     );
@@ -172,10 +180,10 @@ class MarketplaceAccess {
 
   factory MarketplaceAccess.fromJson(Map<String, dynamic> json) {
     return MarketplaceAccess(
-      access: json['access'] as bool?,
+      access: JsonParsers.asBool(json['access']),
       companies: json['companies'] != null
           ? (json['companies'] as List)
-              .map((e) => Company.fromJson(e as Map<String, dynamic>))
+              .map((e) => Company.fromJson(JsonParsers.asMap(e) ?? {}))
               .toList()
           : null,
     );
@@ -219,10 +227,10 @@ class WarehouseAccess {
 
   factory WarehouseAccess.fromJson(Map<String, dynamic> json) {
     return WarehouseAccess(
-      access: json['access'] as bool?,
+      access: JsonParsers.asBool(json['access']),
       companies: json['companies'] != null
           ? (json['companies'] as List)
-              .map((e) => Company.fromJson(e as Map<String, dynamic>))
+              .map((e) => Company.fromJson(JsonParsers.asMap(e) ?? {}))
               .toList()
           : null,
     );
@@ -265,13 +273,16 @@ class SalesmanAccess {
   SalesmanAccess({this.access, this.companies});
 
   factory SalesmanAccess.fromJson(Map<String, dynamic> json) {
+    List<Company>? companies;
+    final raw = json['companies'];
+    if (raw is List) {
+      companies = raw
+          .map((e) => Company.fromJson(JsonParsers.asMap(e) ?? {}))
+          .toList();
+    }
     return SalesmanAccess(
-      access: json['access'] as bool?,
-      companies: json['companies'] != null
-          ? (json['companies'] as List)
-              .map((e) => Company.fromJson(e as Map<String, dynamic>))
-              .toList()
-          : null,
+      access: JsonParsers.asBool(json['access']),
+      companies: companies,
     );
   }
 

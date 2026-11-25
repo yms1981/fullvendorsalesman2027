@@ -1,15 +1,14 @@
-import 'dart:io';
-
 import 'package:decimal/decimal.dart';
 import 'package:easy_localization/easy_localization.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:path_provider/path_provider.dart';
 
 import '../Models/LoginDataModel.dart';
 import '../Pantallas/SplashScreen.dart';
 import '/application/application_global_keys.dart';
 import '/db/shared_pref.dart';
 import '../network/apis.dart';
+import 'app_documents.dart';
 
 // extension function on BuildContext
 extension MyCustomContextExtensions on BuildContext {
@@ -126,15 +125,11 @@ extension MediaQueryExtension on BuildContext {
   double get navigationBarHeight => mediaQueryData.padding.bottom;
 }
 
-/// function to get the root dir of application that is safe to store data,
-/// such as database, shared preference, etc.
-/// in android it is /data/data/<package_name>
-/// in ios it is /<app_name>/Library/Application
-Future<Directory> dbDirectory() async {
-  // ask for file access permission if want to save data to download forlder
-  final Directory path = //(await getDownloadsDirectory()) ??
-      await getApplicationDocumentsDirectory();
-  return path;
+/// Root path seguro para datos de la app (BD, prefs, etc.).
+/// En web retorna cadena vacía (IndexedDB / memoria).
+Future<String> dbDirectory() async {
+  if (kIsWeb) return '';
+  return appDocumentsPath();
 }
 
 ///function to validate the session if user is logged in when no network is available.
@@ -174,19 +169,6 @@ Future<dynamic> validateOfflineStartedSession(BuildContext context) async {
 }
 
 Future<List<String>> listFilesInDBDirectory() async {
-  List<String> filesList = [];
-  try {
-    // Get the application's documents directory
-    final directory = await getApplicationDocumentsDirectory();
-
-    // List all files in the directory
-    List<FileSystemEntity> files = directory.listSync();
-
-    for (var file in files) {
-      if (file is File) filesList.add(file.path);
-    }
-  } catch (e) {
-    debugPrint('Error: $e');
-  }
-  return filesList;
+  if (kIsWeb) return [];
+  return [];
 }

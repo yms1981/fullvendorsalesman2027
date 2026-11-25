@@ -29,32 +29,29 @@ class CustomerGroup {
     this.deletedAt,
   });
 
-  /// Constructor factory para crear una instancia desde JSON
   factory CustomerGroup.fromJson(Map<String, dynamic> json) {
     return CustomerGroup(
-      groupId: json['group_id'] as int?,
-      languageId: json['language_id'] as int?,
-      companyId: json['company_id'] as int?,
-      userId: json['user_id'] as int?,
-      name: json['name'] as String?,
+      groupId: _parseInt(json['group_id']),
+      languageId: _parseInt(json['language_id']),
+      companyId: _parseInt(json['company_id']),
+      userId: _parseInt(json['user_id']),
+      name: _parseString(json['name']),
       percentageOnPrice: json['percentage_on_price']?.toString(),
       percentPriceAmount: json['percent_price_amount']?.toString(),
-      createdAt: json['created_at'] != null
-          ? DateTime.tryParse(json['created_at'] as String)
-          : null,
+      createdAt: _parseDateTime(json['created_at']),
       groupStatus: json['group_status']?.toString(),
-      idKor: json['id_kor'] as int?,
-      defaultGroup: json['default']?.toString(),
-      updatedAt: json['updated_at'] != null
-          ? DateTime.tryParse(json['updated_at'] as String)
-          : null,
-      deletedAt: json['deleted_at'] != null
-          ? DateTime.tryParse(json['deleted_at'] as String)
-          : null,
+      idKor: _parseInt(json['id_kor']),
+      defaultGroup: _parseDefaultFlag(
+        json['default'] ??
+            json['default_group'] ??
+            json['isDefault'] ??
+            json['is_default'],
+      ),
+      updatedAt: _parseDateTime(json['updated_at']),
+      deletedAt: _parseDateTime(json['deleted_at']),
     );
   }
 
-  /// Convierte la instancia a JSON
   Map<String, dynamic> toJson() {
     return {
       'group_id': groupId,
@@ -71,5 +68,42 @@ class CustomerGroup {
       'updated_at': updatedAt?.toIso8601String(),
       'deleted_at': deletedAt?.toIso8601String(),
     };
+  }
+
+  static String? _parseString(dynamic value) {
+    if (value == null) return null;
+    final s = value.toString();
+    return s.isEmpty ? null : s;
+  }
+
+  /// Normaliza default/isDefault a "1" / "0".
+  static String? _parseDefaultFlag(dynamic value) {
+    if (value == null) return null;
+    if (value is bool) return value ? '1' : '0';
+    if (value is num) return value != 0 ? '1' : '0';
+    final s = value.toString().trim().toLowerCase();
+    if (s.isEmpty) return null;
+    if (s == '1' || s == 'true' || s == 'yes' || s == 'y') return '1';
+    if (s == '0' || s == 'false' || s == 'no' || s == 'n') return '0';
+    return s;
+  }
+
+  bool get isDefault => defaultGroup == '1';
+
+  static int? _parseInt(dynamic value) {
+    if (value == null) return null;
+    if (value is int) return value;
+    if (value is double) return value.toInt();
+    if (value is String) return int.tryParse(value);
+    return null;
+  }
+
+  static DateTime? _parseDateTime(dynamic value) {
+    if (value == null) return null;
+    if (value is DateTime) return value;
+    if (value is String && value.isNotEmpty) {
+      return DateTime.tryParse(value);
+    }
+    return null;
   }
 }

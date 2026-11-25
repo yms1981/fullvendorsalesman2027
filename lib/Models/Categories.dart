@@ -12,6 +12,8 @@ class Categories {
   final String? categoryDefault;
   final DateTime? updatedAt;
   final DateTime? deletedAt;
+  /// Orden del catálogo FullVendor (API / posición en lista).
+  final int? sortOrder;
 
   Categories({
     this.catId,
@@ -27,34 +29,68 @@ class Categories {
     this.categoryDefault,
     this.updatedAt,
     this.deletedAt,
+    this.sortOrder,
   });
 
   /// Constructor factory para crear una instancia desde JSON
   factory Categories.fromJson(Map<String, dynamic> json) {
+    final imageRecord = json['image_record'];
+    final imageRecordUrl = imageRecord is Map
+        ? (imageRecord['imageurl'] ??
+            imageRecord['image_url'] ??
+            imageRecord['url'] ??
+            imageRecord['path'])
+        : null;
+
     return Categories(
-      catId: _parseInt(json['cat_id']),
+      catId: _parseInt(json['cat_id'] ?? json['id']),
       categoryId: _parseString(json['category_id']),
       languageId: _parseString(json['language_id']),
       companyId: _parseInt(json['company_id']),
-      categoryName: _parseString(json['category_name']),
-      images: _parseString(json['images']),
-      imageurl: _parseString(json['image_url'] ??
-          json['imageurl'] ??
-          json['imageUrl'] ??
-          json['images']),
-      categoryStatus: _parseString(json['category_status']),
-      categoryCreatedAt: json['category_created_at'] != null
-          ? DateTime.parse(json['category_created_at'] as String)
-          : null,
+      categoryName: _parseString(json['category_name'] ?? json['name']),
+      images: _parseString(json['images'] ?? json['image']),
+      imageurl: _parseString(
+        json['image_url'] ??
+            json['imageurl'] ??
+            json['imageUrl'] ??
+            imageRecordUrl ??
+            json['image'] ??
+            json['images'],
+      ),
+      categoryStatus: _parseString(
+        json['category_status'] ?? json['status'],
+      ),
+      categoryCreatedAt: _parseDate(json['category_created_at']),
       idKor: _parseString(json['id_kor']),
       categoryDefault: _parseString(json['category_default']),
-      updatedAt: json['updated_at'] != null
-          ? DateTime.parse(json['updated_at'] as String)
-          : null,
-      deletedAt: json['deleted_at'] != null
-          ? DateTime.parse(json['deleted_at'] as String)
-          : null,
+      updatedAt: _parseDate(json['updated_at']),
+      deletedAt: _parseDate(json['deleted_at']),
+      sortOrder: _parseInt(
+        json['sort_order'] ??
+            json['order'] ??
+            json['position'] ??
+            json['display_order'] ??
+            json['category_order'] ??
+            json['orden'],
+      ),
     );
+  }
+
+  static DateTime? _parseDate(dynamic value) {
+    if (value == null) return null;
+    if (value is DateTime) return value;
+    if (value is int) {
+      // epoch segundos o milisegundos
+      final ms = value > 9999999999 ? value : value * 1000;
+      return DateTime.fromMillisecondsSinceEpoch(ms);
+    }
+    final s = value.toString().trim();
+    if (s.isEmpty || s == 'null') return null;
+    try {
+      return DateTime.parse(s);
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Helper method para parsear valores que pueden ser int o String
@@ -86,13 +122,15 @@ class Categories {
       'company_id': companyId,
       'category_name': categoryName,
       'images': images,
-      'image_url': imageurl ?? images,
+      // Columna local SQLite (no image_url) para no romper verify/recreate
+      'imageurl': imageurl ?? images,
       'category_status': categoryStatus,
       'category_created_at': categoryCreatedAt?.toIso8601String(),
       'id_kor': idKor,
       'category_default': categoryDefault,
       'updated_at': updatedAt?.toIso8601String(),
       'deleted_at': deletedAt?.toIso8601String(),
+      'sort_order': sortOrder ?? 0,
     };
   }
 

@@ -1,38 +1,68 @@
 <!DOCTYPE html>
-<html>
+<html lang="es">
 <head>
-  <!--
-    If you are serving your web app in a path other than the root, change the
-    href value below to reflect the base path you are serving from.
-
-    The path provided below has to start and end with a slash "/" in order for
-    it to work correctly.
-
-    For more details:
-    * https://developer.mozilla.org/en-US/docs/Web/HTML/Element/base
-
-    This is a placeholder for base href that will be replaced by the value of
-    the `--base-href` argument provided to `flutter build`.
-  -->
   <base href="$FLUTTER_BASE_HREF">
 
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
-  <meta name="description" content="A new Flutter project.">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="description" content="FullVendor Salesman — Products, Customers and Sales">
 
-  <!-- iOS meta tags & icons -->
+  <!-- PWA / Android -->
+  <meta name="theme-color" content="#DC2626">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="application-name" content="FullVendor">
+
+  <!-- iOS -->
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="fullvendorsalesman">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="FullVendor">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
 
-  <!-- Favicon -->
   <link rel="icon" type="image/png" href="favicon.png"/>
-
-  <title>fullvendorsalesman</title>
   <link rel="manifest" href="manifest.json">
+
+  <title>FullVendor Salesman</title>
+  <style>
+    /* Splash breve mientras carga Flutter */
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: #DC2626;
+    }
+  </style>
 </head>
 <body>
+  <script>
+    // Captura el evento de instalación PWA para la UI de Flutter.
+    window.__fvPwaInstallPrompt = null;
+    window.__fvPwaInstalled = window.matchMedia('(display-mode: standalone)').matches
+      || window.navigator.standalone === true;
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      window.__fvPwaInstallPrompt = e;
+      window.dispatchEvent(new CustomEvent('fv-pwa-installable'));
+    });
+    window.addEventListener('appinstalled', () => {
+      window.__fvPwaInstallPrompt = null;
+      window.__fvPwaInstalled = true;
+      window.dispatchEvent(new CustomEvent('fv-pwa-installed'));
+    });
+    // SW y assets relativos al <base href> (subcarpeta p.ej. /appssalesman/).
+    (function () {
+      var baseEl = document.querySelector('base');
+      var baseHref = (baseEl && baseEl.href) ? baseEl.href : (document.location.href.replace(/[^/]*$/, ''));
+      if ('serviceWorker' in navigator) {
+        var swUrl = new URL('pwa-sw.js', baseHref).href;
+        navigator.serviceWorker.register(swUrl, { scope: baseHref }).then(function (reg) {
+          console.log('[PWA] service worker OK', reg.scope);
+        }).catch(function (err) {
+          console.warn('[PWA] service worker', err);
+        });
+      }
+    })();
+  </script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>

@@ -1,7 +1,10 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:easy_localization/easy_localization.dart';
+import '../common_widgets/tablet_constrained_content.dart';
 import '../theme/app_theme.dart';
 import '../database/SyncHelper.dart';
+import '../db/shared_pref.dart';
 import '../network/apis.dart';
 import '../utils/ImageSyncNotifier.dart';
 import 'HomeScreen.dart';
@@ -32,9 +35,11 @@ class _AutoSyncScreenState extends State<AutoSyncScreen>
   late Animation<double> _pulseAnimation;
 
   bool _isSyncing = true;
+  bool _hasError = false;
+  String _errorMessage = '';
   String _currentStep = '';
   double _progress = 0.0;
-  int _totalSteps = 11; // Incluye login y sincronización de datos (imágenes en segundo plano)
+  int _totalSteps = 12; // MobileSync total/parcial (imágenes en segundo plano)
   int _currentStepNumber = 0;
   String _currentObject = '';
   int _currentObjectIndex = 0;
@@ -94,29 +99,45 @@ class _AutoSyncScreenState extends State<AutoSyncScreen>
   }
 
   Future<void> _startAutoSync() async {
-    if (!_isSyncing) return;
+    setState(() {
+      _isSyncing = true;
+      _hasError = false;
+      _errorMessage = '';
+      _progress = 0;
+      _currentStepNumber = 0;
+      _currentStep = '';
+    });
 
     // Iniciar animaciones
     _rotationController.repeat();
     _pulseController.repeat(reverse: true);
 
     try {
-      // Paso 0: Realizar login para obtener un nuevo token
+      // Paso 0: renovar token (en web POST; si falla y ya hay token del login, continuar).
       await _updateStep('sync_authenticating'.tr(), 0);
-      print('🔐 Iniciando proceso de login para obtener nuevo token...');
-      
+      print('🔐 Renovando token antes de sincronizar...');
+
       final loginSuccess = await Apis.instance.refreshLogin();
-      
       if (!loginSuccess) {
-        throw Exception('invalid_credentials'.tr());
+        final existing = token.trim().isNotEmpty
+            ? token
+            : fullvendorsalesmanSharedPref.instance.token.trim();
+        if (existing.isEmpty) {
+          throw Exception('invalid_credentials'.tr());
+        }
+        print(
+            '⚠️ refreshLogin falló — se continúa con token actual (p. ej. post-login)');
+        token = existing;
+        Apis.instance.markTokenVerified();
+      } else {
+        print('✅ Token renovado. Iniciando MobileSync...');
       }
-      
-      print('✅ Login exitoso, token actualizado. Iniciando sincronización...');
-      await Future.delayed(const Duration(milliseconds: 500));
 
-      // Paso 1: Sincronizar categorías
-      await _updateStep('sync_categories'.tr(), 1);
-      await SyncHelper.syncCategories(
+      await SyncHelper.runSmartSync(
+        includeReferenceData: true,
+        onStep: (label, stepIndex, totalSteps) async {
+          await _updateStep(label, stepIndex, totalOverride: totalSteps);
+        },
         onProgress: (object, index, total, details) {
           if (mounted) {
             setState(() {
@@ -129,143 +150,22 @@ class _AutoSyncScreenState extends State<AutoSyncScreen>
         },
       );
 
-      // Paso 2: Sincronizar productos
-      await _updateStep('sync_products'.tr(), 2);
-      await SyncHelper.syncProducts(
-        onProgress: (object, index, total, details) {
-          if (mounted) {
-            setState(() {
-              _currentObject = object;
-              _currentObjectIndex = index;
-              _totalObjects = total;
-              _syncDetails = details;
-            });
-          }
-        },
-      );
+      // Conteos rápidos (sin backfill pesado)
+      try {
+        await SyncHelper.updateGlobalStatistics(light: true);
+      } catch (e) {
+        print('⚠️ Stats post-sync: $e');
+      }
 
-      // Paso 3: Sincronizar clientes
-      await _updateStep('sync_customers'.tr(), 3);
-      await SyncHelper.syncCustomers(
-        onProgress: (object, index, total, details) {
-          if (mounted) {
-            setState(() {
-              _currentObject = object;
-              _currentObjectIndex = index;
-              _totalObjects = total;
-              _syncDetails = details;
-            });
-          }
-        },
-      );
+      await _updateStep('sync_completed'.tr(), _totalSteps);
 
-      // Paso 4: Sincronizar ciudades
-      await _updateStep('sync_cities'.tr(), 4);
-      await SyncHelper.syncCities(
-        onProgress: (object, index, total, details) {
-          if (mounted) {
-            setState(() {
-              _currentObject = object;
-              _currentObjectIndex = index;
-              _totalObjects = total;
-              _syncDetails = details;
-            });
-          }
-        },
-      );
-
-      // Paso 5: Sincronizar estados
-      await _updateStep('sync_states'.tr(), 5);
-      await SyncHelper.syncStates(
-        onProgress: (object, index, total, details) {
-          if (mounted) {
-            setState(() {
-              _currentObject = object;
-              _currentObjectIndex = index;
-              _totalObjects = total;
-              _syncDetails = details;
-            });
-          }
-        },
-      );
-
-      // Paso 6: Sincronizar países
-      await _updateStep('sync_countries'.tr(), 6);
-      await SyncHelper.syncCountries(
-        onProgress: (object, index, total, details) {
-          if (mounted) {
-            setState(() {
-              _currentObject = object;
-              _currentObjectIndex = index;
-              _totalObjects = total;
-              _syncDetails = details;
-            });
-          }
-        },
-      );
-
-      // Paso 7: Sincronizar grupos de clientes
-      await _updateStep('sync_customer_groups'.tr(), 7);
-      await SyncHelper.syncCustomerGroups(
-        onProgress: (object, index, total, details) {
-          if (mounted) {
-            setState(() {
-              _currentObject = object;
-              _currentObjectIndex = index;
-              _totalObjects = total;
-              _syncDetails = details;
-            });
-          }
-        },
-      );
-
-      // Paso 8: Sincronizar términos de venta
-      await _updateStep('sync_terms_of_sale'.tr(), 8);
-      await SyncHelper.syncTermsOfSale(
-        onProgress: (object, index, total, details) {
-          if (mounted) {
-            setState(() {
-              _currentObject = object;
-              _currentObjectIndex = index;
-              _totalObjects = total;
-              _syncDetails = details;
-            });
-          }
-        },
-      );
-
-      // Paso 9: Sincronizar sellers
-      await _updateStep('sync_sellers'.tr(), 9);
-      await SyncHelper.syncSellers(
-        onProgress: (object, index, total, details) {
-          if (mounted) {
-            setState(() {
-              _currentObject = object;
-              _currentObjectIndex = index;
-              _totalObjects = total;
-              _syncDetails = details;
-            });
-          }
-        },
-      );
-
-      // Paso 10: Verificar integridad
-      await _updateStep('sync_verifying'.tr(), 10);
-      await SyncHelper.verifyDataIntegrity();
-
-      // Paso 11: Actualizar estadísticas
-      await _updateStep('sync_updating_stats'.tr(), 11);
-      await SyncHelper.updateGlobalStatistics();
-
-      // Finalizar sincronización principal
-      await _updateStep('sync_completed'.tr(), 12);
-
-      // Iniciar sincronización de imágenes en segundo plano (no bloquea)
-      _startBackgroundImageSync();
+      // Imágenes en background solo en móvil (en web van por URL).
+      if (!kIsWeb) {
+        _startBackgroundImageSync();
+      }
 
       // Navegar según el modo de uso
       if (mounted) {
-        await Future.delayed(const Duration(seconds: 1));
         if (widget.returnToHome) {
           // Desde login: reemplazar la pantalla con HomeScreen
           Navigator.of(context).pushReplacementNamed(HomeScreen.routeName);
@@ -277,32 +177,28 @@ class _AutoSyncScreenState extends State<AutoSyncScreen>
     } catch (e) {
       print('❌ Error en sincronización automática: $e');
 
-      // Mostrar mensaje de error pero continuar al home
+      // No entrar a Home con datos incompletos: mostrar error y permitir reintento
       if (mounted) {
+        setState(() {
+          _hasError = true;
+          _errorMessage = e.toString();
+          _isSyncing = false;
+          _currentStep = 'sync_error'.tr();
+        });
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('${'sync_error'.tr()}: $e'),
-            backgroundColor: Colors.orange,
-            duration: const Duration(seconds: 3),
+            backgroundColor: Colors.red,
+            duration: const Duration(seconds: 4),
           ),
         );
-
-        // Navegar según el modo de uso incluso si hay error
-        await Future.delayed(const Duration(seconds: 2));
-        if (widget.returnToHome) {
-          // Desde login: reemplazar la pantalla con HomeScreen
-          Navigator.of(context).pushReplacementNamed(HomeScreen.routeName);
-        } else {
-          // Desde Home: simplemente volver atrás
-          Navigator.of(context).pop();
-        }
       }
     } finally {
       // Detener animaciones
       _rotationController.stop();
       _pulseController.stop();
 
-      if (mounted) {
+      if (mounted && !_hasError) {
         setState(() {
           _isSyncing = false;
         });
@@ -310,17 +206,28 @@ class _AutoSyncScreenState extends State<AutoSyncScreen>
     }
   }
 
-  Future<void> _updateStep(String step, int stepNumber) async {
-    if (mounted) {
-      setState(() {
-        _currentStep = step;
-        _currentStepNumber = stepNumber;
-        _progress = stepNumber / _totalSteps;
-      });
-
-      await _progressController.forward();
-      await Future.delayed(const Duration(milliseconds: 500));
-    }
+  Future<void> _updateStep(
+    String step,
+    int stepNumber, {
+    int? totalOverride,
+  }) async {
+    if (!mounted) return;
+    setState(() {
+      if (totalOverride != null && totalOverride > 0) {
+        _totalSteps = totalOverride;
+      }
+      _currentStep = step;
+      _currentStepNumber = stepNumber;
+      _progress = stepNumber / (_totalSteps <= 0 ? 1 : _totalSteps);
+      // Limpiar detalle del paso anterior (p.ej. "29321" de productos)
+      // para no parecer que orders sigue procesando ese volumen.
+      _currentObject = '';
+      _currentObjectIndex = 0;
+      _totalObjects = 0;
+      _syncDetails = '';
+    });
+    // Sin delay artificial entre pasos: la UI solo refleja el avance real.
+    _progressController.forward(from: 0);
   }
 
   /// Inicia la sincronización de imágenes en segundo plano
@@ -359,233 +266,280 @@ class _AutoSyncScreenState extends State<AutoSyncScreen>
     });
   }
 
+  static const _syncHeroAsset = 'assets/images/sync_hero_salesman.jpg';
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: Container(
-        decoration: const BoxDecoration(
-          gradient: AppTheme.primaryGradient,
-        ),
-        child: SafeArea(
-          child: Center(
-            child: Padding(
-              padding: const EdgeInsets.all(24.0),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  // Icono de sincronización animado
-                  AnimatedBuilder(
-                    animation: _rotationAnimation,
-                    builder: (context, child) {
-                      return Transform.rotate(
-                        angle: _rotationAnimation.value * 2 * 3.14159,
-                        child: Container(
-                          width: 120,
-                          height: 120,
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(60),
-                            boxShadow: [
-                              BoxShadow(
-                                color: AppTheme.primaryColor.withOpacity(0.3),
-                                blurRadius: 20,
-                                spreadRadius: 5,
-                              ),
-                            ],
-                          ),
-                          child: const Icon(
-                            Icons.sync,
-                            size: 60,
-                            color: AppTheme.primaryColor,
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-
-                  const SizedBox(height: 32),
-
-                  // Título
-                  Text(
-                    'sync_preparing'.tr(),
-                    style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                          color: Colors.white,
-                          fontWeight: FontWeight.bold,
-                        ),
-                    textAlign: TextAlign.center,
-                  ),
-
-                  const SizedBox(height: 16),
-
-                  // Descripción
-                  Text(
-                    'sync_auto_description'.tr(),
-                    style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                          color: Colors.white.withOpacity(0.9),
-                        ),
-                    textAlign: TextAlign.center,
-                  ),
-
-                  const SizedBox(height: 32),
-
-                  // Barra de progreso
-                  Container(
-                    padding: const EdgeInsets.all(20),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(16),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withOpacity(0.1),
-                          blurRadius: 10,
-                          offset: const Offset(0, 5),
-                        ),
-                      ],
-                    ),
-                    child: Column(
-                      children: [
-                        // Paso actual
-                        Text(
-                          _currentStep,
-                          style:
-                              Theme.of(context).textTheme.titleMedium?.copyWith(
-                                    color: AppTheme.primaryColor,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                          textAlign: TextAlign.center,
-                        ),
-
-                        const SizedBox(height: 16),
-
-                        // Barra de progreso
-                        LinearProgressIndicator(
-                          value: _progress,
-                          backgroundColor: Colors.grey[300],
-                          valueColor: const AlwaysStoppedAnimation<Color>(
-                            AppTheme.primaryColor,
-                          ),
-                          minHeight: 8,
-                        ),
-
-                        const SizedBox(height: 12),
-
-                        // Porcentaje
-                        Text(
-                          '${(_progress * 100).toInt()}%',
-                          style:
-                              Theme.of(context).textTheme.titleSmall?.copyWith(
-                                    color: AppTheme.primaryColor,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                        ),
-
-                        const SizedBox(height: 8),
-
-                        // Progreso numérico
-                        Text(
-                          '$_currentStepNumber / $_totalSteps',
-                          style:
-                              Theme.of(context).textTheme.bodySmall?.copyWith(
-                                    color: Colors.grey[600],
-                                  ),
-                        ),
-
-                        // Detalles del objeto actual
-                        if (_currentObject.isNotEmpty) ...[
-                          const SizedBox(height: 16),
-                          Container(
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: AppTheme.primaryColor.withOpacity(0.1),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Column(
-                              children: [
-                                Text(
-                                  _currentObject,
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .bodyMedium
-                                      ?.copyWith(
-                                        color: AppTheme.primaryColor,
-                                        fontWeight: FontWeight.w500,
-                                      ),
-                                  textAlign: TextAlign.center,
-                                ),
-                                if (_syncDetails.isNotEmpty) ...[
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    _syncDetails,
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .bodySmall
-                                        ?.copyWith(
-                                          color: Colors.grey[600],
-                                        ),
-                                    textAlign: TextAlign.center,
-                                  ),
-                                ],
-                                if (_totalObjects > 0) ...[
-                                  const SizedBox(height: 8),
-                                  Text(
-                                    '$_currentObjectIndex / $_totalObjects',
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .bodySmall
-                                        ?.copyWith(
-                                          color: AppTheme.primaryColor,
-                                          fontWeight: FontWeight.w500,
-                                        ),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-
-                  const SizedBox(height: 32),
-
-                  // Mensaje de espera
-                  AnimatedBuilder(
-                    animation: _pulseAnimation,
-                    builder: (context, child) {
-                      return Transform.scale(
-                        scale: _pulseAnimation.value,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 24,
-                            vertical: 12,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withOpacity(0.2),
-                            borderRadius: BorderRadius.circular(25),
-                            border: Border.all(
-                              color: Colors.white.withOpacity(0.3),
-                              width: 1,
-                            ),
-                          ),
-                          child: Text(
-                            'sync_please_wait'.tr(),
-                            style: Theme.of(context)
-                                .textTheme
-                                .bodyMedium
-                                ?.copyWith(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          Image.asset(
+            _syncHeroAsset,
+            fit: BoxFit.cover,
+            errorBuilder: (_, __, ___) => const ColoredBox(
+              color: Color(0xFF8B0000),
+            ),
+          ),
+          Container(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  Colors.black.withValues(alpha: 0.55),
+                  Colors.black.withValues(alpha: 0.35),
+                  Colors.black.withValues(alpha: 0.72),
                 ],
               ),
             ),
           ),
-        ),
+          SafeArea(
+            child: TabletConstrainedContent(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 22),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    AnimatedBuilder(
+                      animation: Listenable.merge([
+                        _rotationAnimation,
+                        _progressController,
+                      ]),
+                      builder: (context, child) {
+                        return SizedBox(
+                          width: 132,
+                          height: 132,
+                          child: Stack(
+                            alignment: Alignment.center,
+                            children: [
+                              SizedBox(
+                                width: 132,
+                                height: 132,
+                                child: CircularProgressIndicator(
+                                  value: _isSyncing && _progress <= 0
+                                      ? null
+                                      : _progress.clamp(0.0, 1.0),
+                                  strokeWidth: 5,
+                                  backgroundColor:
+                                      Colors.white.withValues(alpha: 0.25),
+                                  valueColor:
+                                      const AlwaysStoppedAnimation<Color>(
+                                    Colors.white,
+                                  ),
+                                ),
+                              ),
+                              Container(
+                                width: 104,
+                                height: 104,
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: 0.14),
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: Colors.white.withValues(alpha: 0.35),
+                                  ),
+                                ),
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Transform.rotate(
+                                      angle:
+                                          _rotationAnimation.value * 2 * 3.14159,
+                                      child: const Icon(
+                                        Icons.sync,
+                                        size: 34,
+                                        color: AppTheme.primaryColor,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      '${(_progress * 100).toInt()}%',
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 18,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 28),
+                    Text(
+                      'sync_preparing'.tr(),
+                      style:
+                          Theme.of(context).textTheme.headlineMedium?.copyWith(
+                                color: Colors.white,
+                                fontWeight: FontWeight.bold,
+                              ),
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      'sync_auto_description'.tr(),
+                      style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                            color: Colors.white.withValues(alpha: 0.92),
+                          ),
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 28),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.42),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.18),
+                        ),
+                      ),
+                      child: Column(
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                width: 8,
+                                height: 8,
+                                decoration: const BoxDecoration(
+                                  color: AppTheme.primaryColor,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  _currentStep.isEmpty
+                                      ? 'sync_preparing'.tr()
+                                      : _currentStep,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 14,
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                '$_currentStepNumber / $_totalSteps',
+                                style: TextStyle(
+                                  color: Colors.white.withValues(alpha: 0.85),
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(6),
+                            child: LinearProgressIndicator(
+                              value: _progress <= 0 ? null : _progress,
+                              minHeight: 5,
+                              backgroundColor:
+                                  Colors.white.withValues(alpha: 0.22),
+                              valueColor: const AlwaysStoppedAnimation<Color>(
+                                AppTheme.primaryColor,
+                              ),
+                            ),
+                          ),
+                          if (_currentObject.isNotEmpty) ...[
+                            const SizedBox(height: 12),
+                            Text(
+                              _currentObject,
+                              style: TextStyle(
+                                color: Colors.white.withValues(alpha: 0.9),
+                                fontSize: 13,
+                                fontWeight: FontWeight.w500,
+                              ),
+                              textAlign: TextAlign.center,
+                            ),
+                            if (_syncDetails.isNotEmpty) ...[
+                              const SizedBox(height: 4),
+                              Text(
+                                _syncDetails,
+                                style: TextStyle(
+                                  color: Colors.white.withValues(alpha: 0.7),
+                                  fontSize: 12,
+                                ),
+                                textAlign: TextAlign.center,
+                              ),
+                            ],
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 28),
+                    if (_hasError) ...[
+                      Text(
+                        _errorMessage,
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                              color: Colors.white,
+                            ),
+                        textAlign: TextAlign.center,
+                        maxLines: 4,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 16),
+                      ElevatedButton.icon(
+                        onPressed: _isSyncing ? null : _startAutoSync,
+                        icon: const Icon(Icons.refresh),
+                        label: Text('retry'.tr()),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.white,
+                          foregroundColor: AppTheme.primaryColor,
+                        ),
+                      ),
+                      if (!widget.returnToHome) ...[
+                        const SizedBox(height: 8),
+                        TextButton(
+                          onPressed: () => Navigator.of(context).pop(),
+                          child: Text(
+                            'cancel'.tr(),
+                            style: const TextStyle(color: Colors.white),
+                          ),
+                        ),
+                      ],
+                    ] else
+                      AnimatedBuilder(
+                        animation: _pulseAnimation,
+                        builder: (context, child) {
+                          return Transform.scale(
+                            scale: _pulseAnimation.value,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 24,
+                                vertical: 12,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.18),
+                                borderRadius: BorderRadius.circular(25),
+                                border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.3),
+                                ),
+                              ),
+                              child: Text(
+                                'sync_please_wait'.tr(),
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .bodyMedium
+                                    ?.copyWith(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

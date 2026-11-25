@@ -21,6 +21,7 @@ class LoginDataConverter {
       'user_name': user?.name,
       'user_email': user?.email,
       'user_token': user?.token,
+      'user_image': user?.image,
       'user_language_id': user?.languageId,
       'user_email_verified_at': user?.emailVerifiedAt?.toIso8601String(),
       'user_created_at': user?.createdAt?.toIso8601String(),
@@ -32,6 +33,7 @@ class LoginDataConverter {
       'app_access_salesman': appAccess?.salesman?.access == true ? 1 : 0,
       'company_id': firstCompany?.companyId,
       'company_name': firstCompany?.name,
+      'company_logo': firstCompany?.logo,
       'company_roles_type': companyRoles?.type,
       'company_roles_abilities': companyRoles?.abilities?.join(','),
       'login_timestamp': DateTime.now().toIso8601String(),
@@ -47,6 +49,7 @@ class LoginDataConverter {
         name: data['user_name'],
         email: data['user_email'],
         token: data['user_token'],
+        image: data['user_image']?.toString(),
         languageId: data['user_language_id'],
         emailVerifiedAt: data['user_email_verified_at'] != null
             ? DateTime.parse(data['user_email_verified_at'])
@@ -74,14 +77,13 @@ class LoginDataConverter {
       if (data['company_id'] != null) {
         final roles = Roles(
           type: data['company_roles_type'],
-          abilities: data['company_roles_abilities'] != null
-              ? data['company_roles_abilities'].split(',')
-              : null,
+          abilities: data['company_roles_abilities']?.split(','),
         );
 
         company = Company(
           companyId: data['company_id'],
           name: data['company_name'],
+          logo: data['company_logo']?.toString(),
           roles: roles,
         );
       }
@@ -105,6 +107,7 @@ class LoginDataConverter {
       'name': data['user_name'],
       'email': data['user_email'],
       'token': data['user_token'],
+      'image': data['user_image'],
       'language_id': data['user_language_id'],
       'email_verified_at': data['user_email_verified_at'],
       'created_at': data['user_created_at'],
@@ -132,11 +135,10 @@ class LoginDataConverter {
     return {
       'company_id': data['company_id'],
       'name': data['company_name'],
+      'logo': data['company_logo'],
       'roles': {
         'type': data['company_roles_type'],
-        'abilities': data['company_roles_abilities'] != null
-            ? data['company_roles_abilities'].split(',')
-            : null,
+        'abilities': data['company_roles_abilities']?.split(','),
       },
     };
   }

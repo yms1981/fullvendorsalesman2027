@@ -27,8 +27,20 @@ String offlineInventoryOrderQtyTable = "OfflineInventoryOrderQty";
 String _offlineInventoryOrderQtyTableQuery =
     "create table if not exists $offlineInventoryOrderQtyTable (id INTEGER PRIMARY KEY AUTOINCREMENT, order_id TEXT, product_id TEXT, quantity integer,pack integer)";
 
-/// table to store the location data of salesman for offline
-/// table name: OfflineLocationData
+/// Cola offline de puntos GPS del seller (company-gps/points).
+String offlineGpsPointsTable = "OfflineGpsPoints";
+String _offlineGpsPointsTableQuery = "create table if not exists $offlineGpsPointsTable ("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+    "latitude REAL NOT NULL, "
+    "longitude REAL NOT NULL, "
+    "address TEXT, "
+    "deviceinfo TEXT, "
+    "login INTEGER DEFAULT 0, "
+    "created TEXT NOT NULL, "
+    "synced INTEGER DEFAULT 0"
+    ")";
+
+/// Legacy location table (compat).
 String offlineLocationDataTable = "OfflineLocationData";
 String _offlineLocationDataTableQuery =
     "create table if not exists $offlineLocationDataTable ("
@@ -91,7 +103,7 @@ String _offlineInventoryCountTableQuery =
 class OfflineSavedDB {
   static final OfflineSavedDB _instance = OfflineSavedDB._internal();
   static const String _dbName = 'OfflineSavedDB.db';
-  static const int _dbVersion = 9;
+  static const int _dbVersion = 11;
 
   factory OfflineSavedDB() => _instance;
 
@@ -121,27 +133,35 @@ class OfflineSavedDB {
   }
 
   Future<void> onUpgrade(Database db, int oldVersion, int newVersion) async {
-    // calling this same because no change in the table
-    // drop all table, done during development process
-    await db.execute("DROP TABLE IF EXISTS $offlineOrderDataTable");
-    await db.execute("DROP TABLE IF EXISTS $offlineEditRecordTable");
-    await db.execute("DROP TABLE IF EXISTS $offlineAddedProductsTable");
-    await db.execute("DROP TABLE IF EXISTS $offlineInventoryOrderQtyTable");
-    await db.execute("DROP TABLE IF EXISTS $offlineLocationDataTable");
-    await db.execute("DROP TABLE IF EXISTS $offlineLoginDetailsTable");
-    await db
-        .execute("DROP TABLE IF EXISTS $offlineOrderStatusUpdateTrackTable");
-    await db.execute("DROP TABLE IF EXISTS $offlineInventoryDispatchTable");
-    await db.execute("DROP TABLE IF EXISTS $offlineInventoryCount");
-    // create all table again
-    await _onDatabaseCreate(db, newVersion);
+    if (oldVersion < 10) {
+      await db.execute(_offlineGpsPointsTableQuery);
+      await db.execute(_offlineLocationDataTableQuery);
+    }
+    if (oldVersion < 11) {
+      await db.execute(_offlineOrderDataTableQuery);
+    }
   }
 
   Future<void> _onDatabaseCreate(Database db, int version) async {
     await db.execute(_offlineLoginDetailsTableQuery);
+    await db.execute(_offlineGpsPointsTableQuery);
+    await db.execute(_offlineLocationDataTableQuery);
+    await db.execute(_offlineOrderDataTableQuery);
   }
 
-  Future<void> _onDatabaseOpen(Database db) async {}
+  Future<void> _onDatabaseOpen(Database db) async {
+    // iOS: recrear tablas si faltan (CREATE IF NOT EXISTS).
+    await db.execute(_offlineLoginDetailsTableQuery);
+    await db.execute(_offlineGpsPointsTableQuery);
+    await db.execute(_offlineLocationDataTableQuery);
+    await db.execute(_offlineOrderDataTableQuery);
+    await db.execute(_offlineEditRecordTableQuery);
+    await db.execute(_offlineAddedProductsTableQuery);
+    await db.execute(_offlineInventoryOrderQtyTableQuery);
+    await db.execute(_offlineOrderStatusUpdateTrackTableQuery);
+    await db.execute(_offlineInventoryDispatchTableQuery);
+    await db.execute(_offlineInventoryCountTableQuery);
+  }
 
   Future<dynamic> offlineLogin({
     required String username,
@@ -193,5 +213,176 @@ class OfflineSavedDB {
       where: 'email = ? AND password = ?',
       whereArgs: [email, password],
     );
+  }
+
+  // ---------------------------------------------------------------------------
+  // GPS offline queue
+  // ---------------------------------------------------------------------------
+
+  Future<int> enqueueGpsPoint({
+    required double latitude,
+    required double longitude,
+    String address = '',
+    String deviceinfo = '',
+    int login = 0,
+    required String created,
+  }) async {
+    await open();
+    return _db!.insert(offlineGpsPointsTable, {
+      'latitude': latitude,
+      'longitude': longitude,
+      'address': address,
+      'deviceinfo': deviceinfo,
+      'login': login,
+      'created': created,
+      'synced': 0,
+    });
+  }
+
+  Future<List<Map<String, dynamic>>> getPendingGpsPoints({int limit = 200}) async {
+    await open();
+    return _db!.query(
+      offlineGpsPointsTable,
+      where: 'synced = 0',
+      orderBy: 'id ASC',
+      limit: limit,
+    );
+  }
+
+  Future<int> pendingGpsCount() async {
+    await open();
+    final rows = await _db!.rawQuery(
+      'SELECT COUNT(*) as c FROM $offlineGpsPointsTable WHERE synced = 0',
+    );
+    return (rows.first['c'] as int?) ?? 0;
+  }
+
+  Future<void> markGpsPointsSynced(List<int> ids) async {
+    if (ids.isEmpty) return;
+    await open();
+    final placeholders = List.filled(ids.length, '?').join(',');
+    await _db!.rawDelete(
+      'DELETE FROM $offlineGpsPointsTable WHERE id IN ($placeholders)',
+      ids,
+    );
+  }
+
+  Future<void> clearSyncedGpsPoints() async {
+    await open();
+    await _db!.delete(offlineGpsPointsTable, where: 'synced = 1');
+  }
+
+  // ---------------------------------------------------------------------------
+  // Offline order queue
+  // ---------------------------------------------------------------------------
+
+  Future<int> enqueueOrder({
+    required Map<String, dynamic> orderData,
+    String orderMode = 'salesman',
+  }) async {
+    await open();
+    return _db!.insert(offlineOrderDataTable, {
+      'orderMode': orderMode,
+      'orderCreateTime': DateTime.now().millisecondsSinceEpoch,
+      'orderData': jsonEncode(orderData),
+    });
+  }
+
+  Future<List<Map<String, dynamic>>> getPendingOrders({int limit = 50}) async {
+    await open();
+    return _db!.query(
+      offlineOrderDataTable,
+      orderBy: 'order_id ASC',
+      limit: limit,
+    );
+  }
+
+  Future<int> pendingOrderCount() async {
+    await open();
+    final rows = await _db!.rawQuery(
+      'SELECT COUNT(*) as c FROM $offlineOrderDataTable',
+    );
+    return (rows.first['c'] as int?) ?? 0;
+  }
+
+  Future<void> deleteOfflineOrder(int orderId) async {
+    await open();
+    await _db!.delete(
+      offlineOrderDataTable,
+      where: 'order_id = ?',
+      whereArgs: [orderId],
+    );
+  }
+
+  /// Vacía cola de órdenes offline (logout: no deben volver con otro usuario).
+  Future<void> clearPendingOrders() async {
+    await open();
+    try {
+      await _db!.delete(offlineOrderDataTable);
+      print('🧹 OfflineSavedDB: órdenes pendientes eliminadas');
+    } catch (e) {
+      print('⚠️ clearPendingOrders: $e');
+    }
+  }
+
+  /// Datos de sesión offline que no deben sobrevivir al logout.
+  Future<void> clearLogoutSessionData() async {
+    await open();
+    try {
+      await _db!.delete(offlineOrderDataTable);
+    } catch (_) {}
+    try {
+      await _db!.delete(offlineGpsPointsTable);
+    } catch (_) {}
+    try {
+      await _db!.delete(offlineOrderStatusUpdateTrackTable);
+    } catch (_) {}
+    try {
+      await _db!.delete(offlineEditRecordTable);
+    } catch (_) {}
+    try {
+      await _db!.delete(offlineAddedProductsTable);
+    } catch (_) {}
+    try {
+      await _db!.delete(offlineInventoryOrderQtyTable);
+    } catch (_) {}
+    try {
+      await _db!.delete(offlineInventoryDispatchTable);
+    } catch (_) {}
+    try {
+      await _db!.delete(offlineInventoryCount);
+    } catch (_) {}
+    print('🧹 OfflineSavedDB: datos de sesión offline limpiados');
+  }
+
+  /// Quita campos solo de UI antes de POST /order/
+  static Map<String, dynamic> orderPayloadForApi(Map<String, dynamic> order) {
+    final copy = Map<String, dynamic>.from(order);
+    copy.remove('customer_name');
+    copy.remove('business_name');
+    copy.remove('order_total');
+    return copy;
+  }
+
+  /// Envía pedidos encolados cuando hay red. Retorna cuántos se sincronizaron.
+  Future<int> flushPendingOrders(
+    Future<dynamic> Function(Map<String, dynamic> order) sendOrder,
+  ) async {
+    final pending = await getPendingOrders();
+    var synced = 0;
+    for (final row in pending) {
+      final id = row['order_id'] as int;
+      final raw = row['orderData'] as String? ?? '{}';
+      try {
+        final map = jsonDecode(raw) as Map<String, dynamic>;
+        await sendOrder(orderPayloadForApi(map));
+        await deleteOfflineOrder(id);
+        synced++;
+      } catch (_) {
+        // Detener en el primer fallo para preservar orden FIFO
+        break;
+      }
+    }
+    return synced;
   }
 }

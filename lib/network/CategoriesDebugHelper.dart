@@ -126,13 +126,13 @@ class CategoriesDebugHelper {
     print('📋 Prueba 1: Categoría con tipos correctos');
     testCategoryParsing(createTestCategory());
 
-    print('\n' + '=' * 50 + '\n');
+    print('\n${'=' * 50}\n');
 
     // Prueba 2: Categoría con tipos mixtos
     print('📋 Prueba 2: Categoría con tipos mixtos (int/string)');
     testCategoryParsing(createTestCategoryWithMixedTypes());
 
-    print('\n' + '=' * 50 + '\n');
+    print('\n${'=' * 50}\n');
 
     // Prueba 3: Lista de categorías
     print('📋 Prueba 3: Lista de categorías');

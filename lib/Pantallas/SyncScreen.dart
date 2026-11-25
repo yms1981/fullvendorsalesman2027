@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:easy_localization/easy_localization.dart';
 import '../theme/app_theme.dart';
+import '../utils/AppBrandAppBar.dart';
 import '../database/SyncDatabase.dart';
 import '../database/SyncHelper.dart';
 
@@ -205,6 +206,21 @@ class _SyncScreenState extends State<SyncScreen> with TickerProviderStateMixin {
         },
       );
 
+      // Paso 7b: ZIP codes del país de la compañía
+      await _updateStep('zip_code'.tr(), 7);
+      await SyncHelper.syncPostalCodes(
+        onProgress: (object, index, total, details) {
+          if (mounted) {
+            setState(() {
+              _currentObject = object;
+              _currentObjectIndex = index;
+              _totalObjects = total;
+              _syncDetails = details;
+            });
+          }
+        },
+      );
+
       // Paso 8: Sincronizar grupos de clientes
       await _updateStep('sync_customer_groups'.tr(), 8);
       await SyncHelper.syncCustomerGroups(
@@ -333,11 +349,8 @@ class _SyncScreenState extends State<SyncScreen> with TickerProviderStateMixin {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.grey[50],
-      appBar: AppBar(
-        title: Text('sync_title'.tr()),
-        backgroundColor: Colors.white,
-        foregroundColor: AppTheme.secondaryColor,
-        elevation: 0,
+      appBar: AppBrandAppBar(
+        titleText: 'sync_title'.tr(),
         actions: [
           if (_isSyncing)
             IconButton(
@@ -381,7 +394,7 @@ class _SyncScreenState extends State<SyncScreen> with TickerProviderStateMixin {
                   Text(
                     'sync_description'.tr(),
                     style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                          color: Colors.white.withOpacity(0.9),
+                          color: Colors.white.withValues(alpha: 0.9),
                         ),
                   ),
                 ],
@@ -399,7 +412,7 @@ class _SyncScreenState extends State<SyncScreen> with TickerProviderStateMixin {
                 borderRadius: BorderRadius.circular(16),
                 boxShadow: [
                   BoxShadow(
-                    color: Colors.grey.withOpacity(0.1),
+                    color: Colors.grey.withValues(alpha: 0.1),
                     spreadRadius: 1,
                     blurRadius: 4,
                     offset: const Offset(0, 2),
@@ -446,10 +459,10 @@ class _SyncScreenState extends State<SyncScreen> with TickerProviderStateMixin {
                       padding: const EdgeInsets.symmetric(
                           horizontal: 12, vertical: 6),
                       decoration: BoxDecoration(
-                        color: AppTheme.primaryColor.withOpacity(0.1),
+                        color: AppTheme.primaryColor.withValues(alpha: 0.1),
                         borderRadius: BorderRadius.circular(8),
                         border: Border.all(
-                            color: AppTheme.primaryColor.withOpacity(0.3)),
+                            color: AppTheme.primaryColor.withValues(alpha: 0.3)),
                       ),
                       child: Column(
                         children: [
@@ -707,7 +720,7 @@ class _SyncScreenState extends State<SyncScreen> with TickerProviderStateMixin {
                 textAlign: TextAlign.center,
               ),
               SizedBox(height: 20),
-              Container(
+              SizedBox(
                 width: double.infinity,
                 child: ElevatedButton(
                   onPressed: () {

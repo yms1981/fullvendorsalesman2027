@@ -6,12 +6,19 @@ import '../Models/CustomerGroup_Model.dart';
 import '../Models/Country_Model.dart';
 import '../Models/State_Model.dart';
 import '../Models/City_Model.dart';
+import '../Models/PostalCode_Model.dart';
 import '../Models/Seller_Model.dart';
+import '../application/globalVariables.dart';
+import '../common_widgets/SearchableSelectField.dart';
+import '../database/SyncDatabase.dart';
+import '../database/SyncHelper.dart';
+import '../db/shared_pref.dart';
 import '../network/apis.dart';
+import '../utils/AppBrandAppBar.dart';
 import 'dart:convert';
 
 class CreateCustomerScreen extends StatefulWidget {
-  const CreateCustomerScreen({Key? key}) : super(key: key);
+  const CreateCustomerScreen({super.key});
 
   @override
   State<CreateCustomerScreen> createState() => _CreateCustomerScreenState();
@@ -34,13 +41,10 @@ class _CreateCustomerScreenState extends State<CreateCustomerScreen> {
   final _commercialAddressController = TextEditingController();
   final _commercialDeliveryAddressController = TextEditingController();
   final _commercialZoneController = TextEditingController();
-  final _commercialZipCodeController = TextEditingController();
   final _dispatchAddressController = TextEditingController();
   final _dispatchDeliveryAddressController = TextEditingController();
   final _dispatchZoneController = TextEditingController();
-  final _dispatchZipCodeController = TextEditingController();
   final _dispatchShippingNotesController = TextEditingController();
-  final _custIdKorController = TextEditingController();
   final _discountController = TextEditingController();
   final _passwordController = TextEditingController();
 
@@ -50,9 +54,11 @@ class _CreateCustomerScreenState extends State<CreateCustomerScreen> {
   Country_Model? _selectedCommercialCountry;
   State_Model? _selectedCommercialState;
   City_Model? _selectedCommercialCity;
+  PostalCode_Model? _selectedCommercialZip;
   Country_Model? _selectedDispatchCountry;
   State_Model? _selectedDispatchState;
   City_Model? _selectedDispatchCity;
+  PostalCode_Model? _selectedDispatchZip;
 
   // Lists
   List<TermsOfSale> _terms = [];
@@ -62,14 +68,23 @@ class _CreateCustomerScreenState extends State<CreateCustomerScreen> {
   List<City_Model> _allCities = [];
   List<State_Model> _commercialStates = [];
   List<City_Model> _commercialCities = [];
+  List<PostalCode_Model> _commercialZips = [];
   List<State_Model> _dispatchStates = [];
   List<City_Model> _dispatchCities = [];
-  List<Seller_Model> _sellers = [];
-  List<Seller_Model> _selectedSellers = [];
+  List<PostalCode_Model> _dispatchZips = [];
+  /// Seller de la sesión (solo lectura; no se elige manualmente).
+  Seller_Model? _assignedSeller;
 
   // Checkboxes
   bool _catalogEmails = false;
   bool _customerStatus = true;
+  /// Dispatch = commercial (por defecto).
+  bool _sameAsCommercialAddress = true;
+  /// Mostrar/ocultar password del portal.
+  bool _obscurePassword = true;
+  /// Evita pisar un password que el usuario ya editó.
+  bool _passwordTouchedByUser = false;
+  static const String _defaultPortalPassword = '12345678';
 
   // Login data
   LoginDataModel? _loginData;
@@ -83,6 +98,18 @@ class _CreateCustomerScreenState extends State<CreateCustomerScreen> {
   }
 
   void _onEmailChanged() {
+    final email = _emailController.text.trim();
+    if (email.isEmpty) {
+      if (_passwordController.text.isNotEmpty) {
+        _passwordController.clear();
+      }
+      _passwordTouchedByUser = false;
+      _obscurePassword = true;
+    } else if (!_passwordTouchedByUser &&
+        (_passwordController.text.isEmpty ||
+            _passwordController.text == _defaultPortalPassword)) {
+      _passwordController.text = _defaultPortalPassword;
+    }
     setState(() {});
   }
 
@@ -92,9 +119,14 @@ class _CreateCustomerScreenState extends State<CreateCustomerScreen> {
     });
 
     try {
-      // Cargar LoginDataModel
+      // Cargar LoginDataModel + company activa (prefs/globals, no solo first)
       _loginData = await LoginDataModel.loadFromStorage();
-      if (_loginData != null) {
+      final activeCompany = GlobalVariables().companyId > 0
+          ? GlobalVariables().companyId
+          : (fullvendorsalesmanSharedPref.instance.companyId ?? 0);
+      if (activeCompany > 0) {
+        _companyId = activeCompany;
+      } else if (_loginData != null) {
         _companyId = _loginData!.companies?.isNotEmpty == true
             ? _loginData!.companies!.first.companyId
             : 0;
@@ -107,18 +139,64 @@ class _CreateCustomerScreenState extends State<CreateCustomerScreen> {
         Apis().getCountriesFromDatabase(),
         Apis().getStatesFromDatabase(),
         Apis().getCitiesFromDatabase(),
-        Apis().getSellers(),
+        _resolveSessionSeller(),
       ]);
 
+      final companyId = _companyId ?? 0;
+      List<TermsOfSale> terms = (results[0] as List<TermsOfSale>?) ?? [];
+      List<CustomerGroup> groups =
+          (results[1] as List<CustomerGroup>?) ?? [];
+      // Refuerzo local: si los ítems traen company_id, aislar por empresa activa.
+      if (companyId > 0) {
+        if (terms.any((t) => (t.companyId ?? 0) > 0)) {
+          terms =
+              terms.where((t) => (t.companyId ?? 0) == companyId).toList();
+        }
+        if (groups.any((g) => (g.companyId ?? 0) > 0)) {
+          groups =
+              groups.where((g) => (g.companyId ?? 0) == companyId).toList();
+        }
+      }
+
+      final assigned = results[5] as Seller_Model?;
+      final countries = (results[2] as List<Country_Model>?) ?? [];
+      final allStates = (results[3] as List<State_Model>?) ?? [];
+      final allCities = (results[4] as List<City_Model>?) ?? [];
+
+      // País por defecto = país de la compañía (formats / clientes locales).
+      final defaultCountry = await _resolveCompanyCountry(countries);
+      // Términos / grupo default de la compañía.
+      final defaultTerm = await _resolveDefaultTerm(terms, companyId);
+      final defaultGroup = await _resolveDefaultGroup(groups, companyId);
+
       setState(() {
-        _terms = (results[0] as List<TermsOfSale>?) ?? [];
-        _customerGroups = (results[1] as List<CustomerGroup>?) ?? [];
-        _countries = (results[2] as List<Country_Model>?) ?? [];
-        _allStates = (results[3] as List<State_Model>?) ?? [];
-        _allCities = (results[4] as List<City_Model>?) ?? [];
-        _sellers = (results[5] as List<Seller_Model>?) ?? [];
+        _terms = terms;
+        _customerGroups = groups;
+        _selectedTerm = defaultTerm;
+        _selectedGroup = defaultGroup;
+        _countries = countries;
+        _allStates = allStates;
+        _allCities = allCities;
+        _assignedSeller = assigned;
         _isLoadingData = false;
+        if (defaultCountry != null) {
+          _applyCommercialCountry(defaultCountry, notify: false);
+          _applyDispatchCountry(defaultCountry, notify: false);
+        }
       });
+
+      // Sync ZIP del país de la compañía (background) y cargar selects.
+      if (defaultCountry?.id != null) {
+        // ignore: unawaited_futures
+        SyncHelper.syncPostalCodes(countryId: defaultCountry!.id).then((_) {
+          if (!mounted) return;
+          _reloadCommercialZips();
+          _reloadDispatchZips();
+        });
+      } else {
+        await _reloadCommercialZips();
+        await _reloadDispatchZips();
+      }
 
       // Si por alguna razón no hay términos o grupos, avisar al usuario
       if ((_terms.isEmpty || _customerGroups.isEmpty) && mounted) {
@@ -142,54 +220,475 @@ class _CreateCustomerScreenState extends State<CreateCustomerScreen> {
     }
   }
 
-  void _filterCommercialStatesByCountry(Country_Model? country) {
-    setState(() {
+  /// Seller de la sesión activa (no lista de otras empresas).
+  Future<Seller_Model?> _resolveSessionSeller() async {
+    try {
+      final apis = Apis();
+      final sellerId = await apis.resolveLoggedInSellerId();
+      final prefs = fullvendorsalesmanSharedPref.instance;
+      final profile = GlobalVariables().profile;
+      final userId = profile?.id ?? prefs.userId ?? 0;
+      final email = (profile?.email ?? prefs.email).trim();
+      final name = (profile?.name ?? '').trim();
+
+      if (sellerId <= 0) {
+        print('❌ No se pudo resolver seller_id de la sesión');
+        return null;
+      }
+
+      // Nombre/email desde la fila local del seller (si existe).
+      String? sellerName = name.isNotEmpty ? name : null;
+      String? sellerEmail = email.isNotEmpty ? email : null;
+      try {
+        final db = await SyncDatabase.database;
+        await SyncDatabase.ensureSellersTableOn(db);
+        final rows = await db.query(
+          'sellers',
+          where: 'id = ?',
+          whereArgs: [sellerId],
+          limit: 1,
+        );
+        if (rows.isNotEmpty) {
+          final row = rows.first;
+          final n = (row['user_name'] ?? '').toString().trim();
+          final e = (row['user_email'] ?? '').toString().trim();
+          if (n.isNotEmpty) sellerName = n;
+          if (e.isNotEmpty) sellerEmail = e;
+        }
+      } catch (_) {}
+
+      return Seller_Model(
+        id: sellerId,
+        userId: userId > 0 ? userId : null,
+        companyId: _companyId,
+        phoneNumber: profile?.phone,
+        cellNumber: profile?.cellphone,
+        fax: profile?.fax,
+        created: null,
+        updatedAt: null,
+        status: 1,
+        allCustomers: 0,
+        proforma: 0,
+        emailOnSalesmanOrder: 0,
+        deletedAt: null,
+        isDefault: true,
+        userName: sellerName ??
+            (sellerEmail != null && sellerEmail.isNotEmpty
+                ? sellerEmail
+                : null),
+        userEmail: sellerEmail,
+        userPhone: profile?.phone,
+        userCellphone: profile?.cellphone,
+      );
+    } catch (e) {
+      print('❌ Error resolviendo seller de sesión: $e');
+      return null;
+    }
+  }
+
+  String? _flagAssetPath(String? sortname) {
+    if (sortname == null || sortname.trim().isEmpty) return null;
+    return 'assets/flags/${sortname.trim().toLowerCase()}.png';
+  }
+
+  Widget? _countryFlag(Country_Model country, {double w = 28, double h = 20}) {
+    final path = _flagAssetPath(country.sortname);
+    if (path == null) return null;
+    return Container(
+      width: w,
+      height: h,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(3),
+        border: Border.all(color: Colors.grey.shade300),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Image.asset(
+        path,
+        fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) => Icon(
+          Icons.flag,
+          size: h * 0.7,
+          color: Colors.grey.shade400,
+        ),
+      ),
+    );
+  }
+
+  /// País de la compañía: code_regional (en_US→US) o moda de clientes locales.
+  TermsOfSale? _pickDefaultTerm(List<TermsOfSale> terms) {
+    for (final t in terms) {
+      if (t.isDefault) return t;
+    }
+    return null;
+  }
+
+  CustomerGroup? _pickDefaultGroup(List<CustomerGroup> groups) {
+    for (final g in groups) {
+      if (g.isDefault) return g;
+    }
+    return null;
+  }
+
+  Future<TermsOfSale?> _resolveDefaultTerm(
+    List<TermsOfSale> terms,
+    int companyId,
+  ) async {
+    final fromFlag = _pickDefaultTerm(terms);
+    if (fromFlag != null) return fromFlag;
+    if (companyId <= 0 || terms.isEmpty) return null;
+    try {
+      final raw = await Apis().get('termsofsale/company/$companyId');
+      final map =
+          raw is Map ? Map<String, dynamic>.from(raw as Map) : null;
+      final id = int.tryParse('${map?['term_id'] ?? ''}');
+      if (id == null || id <= 0) return null;
+      for (final t in terms) {
+        if (t.termId == id) return t;
+      }
+    } catch (e) {
+      print('⚠️ No se pudo obtener término default: $e');
+    }
+    return null;
+  }
+
+  Future<CustomerGroup?> _resolveDefaultGroup(
+    List<CustomerGroup> groups,
+    int companyId,
+  ) async {
+    final fromFlag = _pickDefaultGroup(groups);
+    if (fromFlag != null) return fromFlag;
+    if (companyId <= 0 || groups.isEmpty) return null;
+    try {
+      final raw =
+          await Apis().get('company/$companyId/customer-groups/default');
+      final map =
+          raw is Map ? Map<String, dynamic>.from(raw as Map) : null;
+      final id = int.tryParse('${map?['group_id'] ?? ''}');
+      if (id == null || id <= 0) return null;
+      for (final g in groups) {
+        if (g.groupId == id) return g;
+      }
+    } catch (e) {
+      print('⚠️ No se pudo obtener grupo default: $e');
+    }
+    return null;
+  }
+
+  Future<Country_Model?> _resolveCompanyCountry(
+    List<Country_Model> countries,
+  ) async {
+    if (countries.isEmpty) return null;
+
+    final regional =
+        (GlobalVariables().companyFormats?.codeRegional ?? '').trim();
+    if (regional.isNotEmpty) {
+      final parts = regional.split(RegExp(r'[_-]'));
+      final code = parts.isNotEmpty ? parts.last.toUpperCase() : '';
+      if (code.length == 2) {
+        for (final c in countries) {
+          if ((c.sortname ?? '').toUpperCase() == code) return c;
+        }
+      }
+    }
+
+    try {
+      final db = await SyncDatabase.database;
+      final rows = await db.rawQuery('''
+        SELECT commercial_country AS c, COUNT(*) AS n
+        FROM customers
+        WHERE commercial_country IS NOT NULL AND TRIM(commercial_country) != ''
+        GROUP BY commercial_country
+        ORDER BY n DESC
+        LIMIT 1
+      ''');
+      if (rows.isNotEmpty) {
+        final name = (rows.first['c'] ?? '').toString().trim();
+        if (name.isNotEmpty) {
+          final needle = name.toLowerCase();
+          for (final c in countries) {
+            if ((c.name ?? '').toLowerCase() == needle ||
+                (c.sortname ?? '').toLowerCase() == needle ||
+                (c.id?.toString() == name)) {
+              return c;
+            }
+          }
+        }
+      }
+    } catch (_) {}
+
+    return null;
+  }
+
+  void _applyCommercialCountry(Country_Model? country, {bool notify = true}) {
+    void apply() {
+      _selectedCommercialCountry = country;
       _selectedCommercialState = null;
       _selectedCommercialCity = null;
-      if (country != null && country.id != null) {
+      _selectedCommercialZip = null;
+      _commercialZips = [];
+      if (country?.id != null) {
         _commercialStates =
-            _allStates.where((s) => s.countryId == country.id).toList();
+            _allStates.where((s) => s.countryId == country!.id).toList();
       } else {
         _commercialStates = [];
       }
       _commercialCities = [];
-    });
+    }
+
+    if (notify) {
+      setState(apply);
+      _reloadCommercialZips();
+      if (country?.id != null) {
+        // ignore: unawaited_futures
+        SyncHelper.syncPostalCodes(countryId: country!.id).then((_) {
+          if (mounted) _reloadCommercialZips();
+        });
+      }
+    } else {
+      apply();
+    }
   }
 
-  void _filterCommercialCitiesByState(State_Model? state) {
-    setState(() {
+  void _applyCommercialState(State_Model? state, {bool notify = true}) {
+    void apply() {
+      _selectedCommercialState = state;
       _selectedCommercialCity = null;
-      if (state != null && state.id != null) {
+      _selectedCommercialZip = null;
+      if (state?.id != null) {
         _commercialCities =
-            _allCities.where((c) => c.stateId == state.id).toList();
+            _allCities.where((c) => c.stateId == state!.id).toList();
       } else {
         _commercialCities = [];
+      }
+    }
+
+    if (notify) {
+      setState(apply);
+      _reloadCommercialZips();
+    } else {
+      apply();
+    }
+  }
+
+  void _applyCommercialCity(City_Model? city, {bool notify = true}) {
+    void apply() {
+      _selectedCommercialCity = city;
+      _selectedCommercialZip = null;
+    }
+
+    if (notify) {
+      setState(apply);
+      _reloadCommercialZips();
+    } else {
+      apply();
+    }
+  }
+
+  Future<void> _reloadCommercialZips() async {
+    final zips = await Apis().searchPostalCodes(
+      countryId: _selectedCommercialCountry?.id,
+      stateId: _selectedCommercialState?.id,
+      cityId: _selectedCommercialCity?.id,
+    );
+    if (!mounted) return;
+    setState(() => _commercialZips = zips);
+  }
+
+  void _applyCommercialZip(PostalCode_Model? zip) {
+    setState(() {
+      _selectedCommercialZip = zip;
+      if (zip == null) return;
+
+      // Cascada inversa: ZIP → state/city si faltan (docs GEO_POSTAL_CODES).
+      if (_selectedCommercialState == null && (zip.stateId ?? 0) > 0) {
+        State_Model? st;
+        for (final s in _commercialStates) {
+          if (s.id == zip.stateId) {
+            st = s;
+            break;
+          }
+        }
+        if (st == null) {
+          for (final s in _allStates) {
+            if (s.id == zip.stateId) {
+              st = s;
+              break;
+            }
+          }
+        }
+        if (st != null) {
+          _selectedCommercialState = st;
+          _commercialCities =
+              _allCities.where((c) => c.stateId == st!.id).toList();
+        }
+      }
+
+      if (_selectedCommercialCity == null &&
+          (zip.cityId != null || (zip.placeName ?? '').isNotEmpty)) {
+        City_Model? city;
+        if (zip.cityId != null) {
+          final cid = zip.cityId.toString();
+          for (final c in _commercialCities) {
+            if (c.id == cid || c.id == '${zip.cityId}') {
+              city = c;
+              break;
+            }
+          }
+        }
+        if (city == null && (zip.placeName ?? '').isNotEmpty) {
+          final needle = zip.placeName!.toLowerCase();
+          for (final c in _commercialCities) {
+            if ((c.name ?? '').toLowerCase() == needle) {
+              city = c;
+              break;
+            }
+          }
+        }
+        if (city != null) _selectedCommercialCity = city;
       }
     });
   }
 
-  void _filterDispatchStatesByCountry(Country_Model? country) {
-    setState(() {
+  /// Replica commercial → dispatch (UI) cuando el check está activo.
+  void _copyCommercialToDispatch() {
+    _dispatchAddressController.text = _commercialAddressController.text;
+    _dispatchDeliveryAddressController.text =
+        _commercialDeliveryAddressController.text;
+    _dispatchZoneController.text = _commercialZoneController.text;
+    _selectedDispatchCountry = _selectedCommercialCountry;
+    _selectedDispatchState = _selectedCommercialState;
+    _selectedDispatchCity = _selectedCommercialCity;
+    _selectedDispatchZip = _selectedCommercialZip;
+    _dispatchStates = List.from(_commercialStates);
+    _dispatchCities = List.from(_commercialCities);
+    _dispatchZips = List.from(_commercialZips);
+  }
+
+  void _applyDispatchCountry(Country_Model? country, {bool notify = true}) {
+    void apply() {
+      _selectedDispatchCountry = country;
       _selectedDispatchState = null;
       _selectedDispatchCity = null;
-      if (country != null && country.id != null) {
+      _selectedDispatchZip = null;
+      _dispatchZips = [];
+      if (country?.id != null) {
         _dispatchStates =
-            _allStates.where((s) => s.countryId == country.id).toList();
+            _allStates.where((s) => s.countryId == country!.id).toList();
       } else {
         _dispatchStates = [];
       }
       _dispatchCities = [];
-    });
+    }
+
+    if (notify) {
+      setState(apply);
+      _reloadDispatchZips();
+      if (country?.id != null) {
+        // ignore: unawaited_futures
+        SyncHelper.syncPostalCodes(countryId: country!.id).then((_) {
+          if (mounted) _reloadDispatchZips();
+        });
+      }
+    } else {
+      apply();
+    }
   }
 
-  void _filterDispatchCitiesByState(State_Model? state) {
-    setState(() {
+  void _applyDispatchState(State_Model? state, {bool notify = true}) {
+    void apply() {
+      _selectedDispatchState = state;
       _selectedDispatchCity = null;
-      if (state != null && state.id != null) {
+      _selectedDispatchZip = null;
+      if (state?.id != null) {
         _dispatchCities =
-            _allCities.where((c) => c.stateId == state.id).toList();
+            _allCities.where((c) => c.stateId == state!.id).toList();
       } else {
         _dispatchCities = [];
+      }
+    }
+
+    if (notify) {
+      setState(apply);
+      _reloadDispatchZips();
+    } else {
+      apply();
+    }
+  }
+
+  void _applyDispatchCity(City_Model? city, {bool notify = true}) {
+    void apply() {
+      _selectedDispatchCity = city;
+      _selectedDispatchZip = null;
+    }
+
+    if (notify) {
+      setState(apply);
+      _reloadDispatchZips();
+    } else {
+      apply();
+    }
+  }
+
+  Future<void> _reloadDispatchZips() async {
+    final zips = await Apis().searchPostalCodes(
+      countryId: _selectedDispatchCountry?.id,
+      stateId: _selectedDispatchState?.id,
+      cityId: _selectedDispatchCity?.id,
+    );
+    if (!mounted) return;
+    setState(() => _dispatchZips = zips);
+  }
+
+  void _applyDispatchZip(PostalCode_Model? zip) {
+    setState(() {
+      _selectedDispatchZip = zip;
+      if (zip == null) return;
+
+      if (_selectedDispatchState == null && (zip.stateId ?? 0) > 0) {
+        State_Model? st;
+        for (final s in _dispatchStates) {
+          if (s.id == zip.stateId) {
+            st = s;
+            break;
+          }
+        }
+        if (st == null) {
+          for (final s in _allStates) {
+            if (s.id == zip.stateId) {
+              st = s;
+              break;
+            }
+          }
+        }
+        if (st != null) {
+          _selectedDispatchState = st;
+          _dispatchCities =
+              _allCities.where((c) => c.stateId == st!.id).toList();
+        }
+      }
+
+      if (_selectedDispatchCity == null &&
+          (zip.cityId != null || (zip.placeName ?? '').isNotEmpty)) {
+        City_Model? city;
+        if (zip.cityId != null) {
+          final cid = '${zip.cityId}';
+          for (final c in _dispatchCities) {
+            if (c.id == cid) {
+              city = c;
+              break;
+            }
+          }
+        }
+        if (city == null && (zip.placeName ?? '').isNotEmpty) {
+          final needle = zip.placeName!.toLowerCase();
+          for (final c in _dispatchCities) {
+            if ((c.name ?? '').toLowerCase() == needle) {
+              city = c;
+              break;
+            }
+          }
+        }
+        if (city != null) _selectedDispatchCity = city;
       }
     });
   }
@@ -212,7 +711,7 @@ class _CreateCustomerScreenState extends State<CreateCustomerScreen> {
       errorMessage = 'please_enter_text_id'.tr();
     } else if (_phoneController.text.trim().isEmpty) {
       errorMessage = 'please_enter_phone'.tr();
-    } else if (_selectedSellers.isEmpty) {
+    } else if ((_assignedSeller?.id ?? 0) <= 0) {
       errorMessage = 'please_select_at_least_one_seller'.tr();
     } else if (_selectedTerm == null || _selectedTerm?.termId == null) {
       errorMessage = 'please_select_payment_condition'.tr();
@@ -238,17 +737,34 @@ class _CreateCustomerScreenState extends State<CreateCustomerScreen> {
     });
 
     try {
-      // Construir array de IDs de sellers seleccionados (requerido, min:1)
-      final List<int> sellersIds = _selectedSellers
-          .map((seller) => seller.id ?? 0)
-          .where((id) => id > 0)
-          .toList();
+      // Seller de la sesión (readonly) — requerido por API (min:1)
+      final List<int> sellersIds = [
+        if ((_assignedSeller?.id ?? 0) > 0) _assignedSeller!.id!,
+      ];
 
-      // Convertir city ID de String a int si es posible, puede devolver null
-      int? parseCityId(String? cityId) {
-        if (cityId == null || cityId.isEmpty) return null;
-        return int.tryParse(cityId);
+      // API: country = id numérico; state/city = NOMBRE (el backend guarda texto
+      // y el formulario de edición resuelve por nombre, no por id).
+      String? geoCountryId(dynamic id) {
+        if (id == null) return null;
+        final s = id.toString().trim();
+        return s.isEmpty ? null : s;
       }
+
+      String? geoName(String? name) {
+        final s = (name ?? '').trim();
+        return s.isEmpty ? null : s;
+      }
+
+      final useCommercialDispatch = _sameAsCommercialAddress;
+      final dispatchCountry = useCommercialDispatch
+          ? _selectedCommercialCountry
+          : _selectedDispatchCountry;
+      final dispatchState = useCommercialDispatch
+          ? _selectedCommercialState
+          : _selectedDispatchState;
+      final dispatchCity = useCommercialDispatch
+          ? _selectedCommercialCity
+          : _selectedDispatchCity;
 
       // Construir JSON con TODOS los campos (requeridos y opcionales)
       // Si un campo opcional no tiene valor, se envía como null
@@ -271,69 +787,94 @@ class _CreateCustomerScreenState extends State<CreateCustomerScreen> {
         "email": _emailController.text.trim().isEmpty
             ? null
             : _emailController.text.trim(),
+        // Password del portal (solo si hay email). Vacío → backend usa 12345678.
+        "portal_password": () {
+          final email = _emailController.text.trim();
+          if (email.isEmpty) return null;
+          final pwd = _passwordController.text.trim();
+          return pwd.isEmpty ? _defaultPortalPassword : pwd;
+        }(),
         "cell_phone": _cellPhoneController.text.trim().isEmpty
             ? null
             : _cellPhoneController.text.trim(),
         "catalog_emails": _catalogEmails ? 1 : 0,
-        "seller_assign_catalog": 1,
+        // Assign catalog order = seller que crea el cliente (sesión).
+        "seller_assign_catalog": _assignedSeller!.id!,
         "commercial_delivery_address":
             _commercialDeliveryAddressController.text.trim().isEmpty
                 ? null
                 : _commercialDeliveryAddressController.text.trim(),
-        "commercial_country": _selectedCommercialCountry?.id,
-        "commercial_state": _selectedCommercialState?.id,
-        "commercial_city": parseCityId(_selectedCommercialCity?.id),
-        "commercial_zip_code": _commercialZipCodeController.text.trim().isEmpty
-            ? null
-            : _commercialZipCodeController.text.trim(),
+        "commercial_country":
+            geoCountryId(_selectedCommercialCountry?.id),
+        "commercial_state": geoName(_selectedCommercialState?.name),
+        "commercial_city": geoName(_selectedCommercialCity?.name),
+        "commercial_zip_code":
+            (_selectedCommercialZip?.postalCode ?? '').trim().isEmpty
+                ? null
+                : _selectedCommercialZip!.postalCode!.trim(),
         "commercial_zone": _commercialZoneController.text.trim().isEmpty
             ? null
             : _commercialZoneController.text.trim(),
-        "dispatch_address": _dispatchAddressController.text.trim().isEmpty
-            ? null
-            : _dispatchAddressController.text.trim(),
-        "dispatch_delivery_address":
-            _dispatchDeliveryAddressController.text.trim().isEmpty
+        // Si el check está activo, dispatch = commercial.
+        "dispatch_address": useCommercialDispatch
+            ? (_commercialAddressController.text.trim().isEmpty
                 ? null
-                : _dispatchDeliveryAddressController.text.trim(),
-        "dispatch_country": _selectedDispatchCountry?.id,
-        "dispatch_state": _selectedDispatchState?.id,
-        "dispatch_city": parseCityId(_selectedDispatchCity?.id),
-        "dispatch_zip_code": _dispatchZipCodeController.text.trim().isEmpty
-            ? null
-            : _dispatchZipCodeController.text.trim(),
-        "dispatch_zone": _dispatchZoneController.text.trim().isEmpty
-            ? null
-            : _dispatchZoneController.text.trim(),
+                : _commercialAddressController.text.trim())
+            : (_dispatchAddressController.text.trim().isEmpty
+                ? null
+                : _dispatchAddressController.text.trim()),
+        "dispatch_delivery_address": useCommercialDispatch
+            ? (_commercialDeliveryAddressController.text.trim().isEmpty
+                ? null
+                : _commercialDeliveryAddressController.text.trim())
+            : (_dispatchDeliveryAddressController.text.trim().isEmpty
+                ? null
+                : _dispatchDeliveryAddressController.text.trim()),
+        "dispatch_country": geoCountryId(dispatchCountry?.id),
+        "dispatch_state": geoName(dispatchState?.name),
+        "dispatch_city": geoName(dispatchCity?.name),
+        "dispatch_zip_code": () {
+          final zip = useCommercialDispatch
+              ? _selectedCommercialZip
+              : _selectedDispatchZip;
+          final code = (zip?.postalCode ?? '').trim();
+          return code.isEmpty ? null : code;
+        }(),
+        "dispatch_zone": useCommercialDispatch
+            ? (_commercialZoneController.text.trim().isEmpty
+                ? null
+                : _commercialZoneController.text.trim())
+            : (_dispatchZoneController.text.trim().isEmpty
+                ? null
+                : _dispatchZoneController.text.trim()),
         "dispatch_shipping_notes":
             _dispatchShippingNotesController.text.trim().isEmpty
                 ? null
                 : _dispatchShippingNotesController.text.trim(),
       };
 
-      // Usar el método específico createCustomer que incluye el token automáticamente
       final response = await Apis().createCustomer(customerData);
+      final statusCode = response['statusCode'] as int? ?? 0;
+      final ok = response['ok'] == true ||
+          (statusCode >= 200 && statusCode < 300);
 
-      // Verificar si la respuesta indica éxito (200 OK)
-      if (response.containsKey('message') || response.containsKey('data')) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                  response['message'] ?? 'customer_created_successfully'.tr()),
-              backgroundColor: Colors.green,
-            ),
-          );
-          Navigator.of(context).pop(true); // Retornar true para indicar éxito
-        }
-        return;
+      if (!ok) {
+        throw CustomerCreationException(
+          message: response['message']?.toString() ?? 'Error creando cliente',
+          statusCode: statusCode,
+        );
       }
 
-      // Si llegamos aquí, la respuesta no tiene el formato esperado
       if (mounted) {
+        final rawMsg = response['message']?.toString();
+        final msg = (rawMsg == null ||
+                rawMsg.isEmpty ||
+                rawMsg == 'customer_created_successfully')
+            ? 'customer_created_successfully'.tr()
+            : rawMsg;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('customer_created_successfully'.tr()),
+            content: Text(msg),
             backgroundColor: Colors.green,
           ),
         );
@@ -391,7 +932,7 @@ class _CreateCustomerScreenState extends State<CreateCustomerScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('authentication_error'.tr() + ': ${e.message}'),
+            content: Text('${'authentication_error'.tr()}: ${e.message}'),
             backgroundColor: Colors.red,
             duration: const Duration(seconds: 5),
           ),
@@ -403,7 +944,7 @@ class _CreateCustomerScreenState extends State<CreateCustomerScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('permission_error'.tr() + ': ${e.message}'),
+            content: Text('${'permission_error'.tr()}: ${e.message}'),
             backgroundColor: Colors.red,
             duration: const Duration(seconds: 5),
           ),
@@ -454,13 +995,10 @@ class _CreateCustomerScreenState extends State<CreateCustomerScreen> {
     _commercialAddressController.dispose();
     _commercialDeliveryAddressController.dispose();
     _commercialZoneController.dispose();
-    _commercialZipCodeController.dispose();
     _dispatchAddressController.dispose();
     _dispatchDeliveryAddressController.dispose();
     _dispatchZoneController.dispose();
-    _dispatchZipCodeController.dispose();
     _dispatchShippingNotesController.dispose();
-    _custIdKorController.dispose();
     _discountController.dispose();
     _passwordController.dispose();
     _scrollController.dispose();
@@ -471,10 +1009,8 @@ class _CreateCustomerScreenState extends State<CreateCustomerScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: Text('create_customer'.tr()),
-        backgroundColor: Theme.of(context).primaryColor,
-        foregroundColor: Colors.white,
+      appBar: AppBrandAppBar(
+        titleText: 'create_customer'.tr(),
       ),
       body: _isLoadingData
           ? const Center(child: CircularProgressIndicator())
@@ -494,7 +1030,7 @@ class _CreateCustomerScreenState extends State<CreateCustomerScreen> {
                           TextFormField(
                             controller: _nameController,
                             decoration: InputDecoration(
-                              labelText: 'contact_name'.tr(),
+                              labelText: _reqLabel('contact_name'),
                               hintText: 'enter_contact_name'.tr(),
                               border: const OutlineInputBorder(),
                               prefixIcon: const Icon(Icons.person),
@@ -510,7 +1046,7 @@ class _CreateCustomerScreenState extends State<CreateCustomerScreen> {
                           TextFormField(
                             controller: _businessNameController,
                             decoration: InputDecoration(
-                              labelText: 'business_name'.tr(),
+                              labelText: _reqLabel('business_name'),
                               hintText: 'enter_business_name'.tr(),
                               border: const OutlineInputBorder(),
                               prefixIcon: const Icon(Icons.business),
@@ -526,7 +1062,7 @@ class _CreateCustomerScreenState extends State<CreateCustomerScreen> {
                           TextFormField(
                             controller: _taxIdController,
                             decoration: InputDecoration(
-                              labelText: 'text_id'.tr(),
+                              labelText: _reqLabel('text_id'),
                               hintText: 'enter_text_id'.tr(),
                               border: const OutlineInputBorder(),
                               prefixIcon: const Icon(Icons.badge),
@@ -540,11 +1076,12 @@ class _CreateCustomerScreenState extends State<CreateCustomerScreen> {
                           ),
                           const SizedBox(height: 16),
 
-                          // Términos y Grupo
+                          // Términos y Grupo (preseleccionados con default de compañía)
                           DropdownButtonFormField<TermsOfSale>(
-                            value: _selectedTerm,
+                            key: ValueKey('term-${_selectedTerm?.termId}'),
+                            initialValue: _selectedTerm,
                             decoration: InputDecoration(
-                              labelText: 'payment_condition'.tr(),
+                              labelText: _reqLabel('payment_condition'),
                               border: const OutlineInputBorder(),
                               prefixIcon: const Icon(Icons.payment),
                             ),
@@ -568,9 +1105,10 @@ class _CreateCustomerScreenState extends State<CreateCustomerScreen> {
                           ),
                           const SizedBox(height: 16),
                           DropdownButtonFormField<CustomerGroup>(
-                            value: _selectedGroup,
+                            key: ValueKey('group-${_selectedGroup?.groupId}'),
+                            initialValue: _selectedGroup,
                             decoration: InputDecoration(
-                              labelText: 'select_role'.tr(),
+                              labelText: _reqLabel('select_role'),
                               border: const OutlineInputBorder(),
                               prefixIcon: const Icon(Icons.group),
                             ),
@@ -593,8 +1131,8 @@ class _CreateCustomerScreenState extends State<CreateCustomerScreen> {
                             },
                           ),
                           const SizedBox(height: 16),
-                          // Campo multiselect de vendedores
-                          _buildSellersMultiselect(),
+                          // Seller de la sesión (readonly)
+                          _buildAssignedSellerReadonly(),
                           const SizedBox(height: 16),
 
                           // Contacto
@@ -614,18 +1152,48 @@ class _CreateCustomerScreenState extends State<CreateCustomerScreen> {
                             TextFormField(
                               controller: _passwordController,
                               decoration: InputDecoration(
-                                labelText: 'password'.tr(),
+                                labelText: _reqLabel('password'),
+                                hintText: 'enter_password'.tr(),
                                 border: const OutlineInputBorder(),
                                 prefixIcon: const Icon(Icons.lock),
+                                suffixIcon: IconButton(
+                                  icon: Icon(
+                                    _obscurePassword
+                                        ? Icons.visibility_off
+                                        : Icons.visibility,
+                                  ),
+                                  onPressed: () {
+                                    setState(() {
+                                      _obscurePassword = !_obscurePassword;
+                                    });
+                                  },
+                                ),
                               ),
-                              obscureText: true,
+                              obscureText: _obscurePassword,
+                              onChanged: (_) {
+                                _passwordTouchedByUser = true;
+                              },
+                              validator: (value) {
+                                if (_emailController.text.trim().isEmpty) {
+                                  return null;
+                                }
+                                final pwd = (value ?? '').trim();
+                                if (pwd.isEmpty) {
+                                  return 'password_required'.tr();
+                                }
+                                if (pwd.length < 6) {
+                                  return 'password_must_be_at_least_6_characters'
+                                      .tr();
+                                }
+                                return null;
+                              },
                             ),
                           ],
                           const SizedBox(height: 16),
                           TextFormField(
                             controller: _phoneController,
                             decoration: InputDecoration(
-                              labelText: 'phone'.tr(),
+                              labelText: _reqLabel('phone'),
                               hintText: 'enter_contact_number'.tr(),
                               border: const OutlineInputBorder(),
                               prefixIcon: const Icon(Icons.phone),
@@ -670,7 +1238,7 @@ class _CreateCustomerScreenState extends State<CreateCustomerScreen> {
                           TextFormField(
                             controller: _commercialAddressController,
                             decoration: InputDecoration(
-                              labelText: 'address'.tr(),
+                              labelText: _reqLabel('address'),
                               hintText: 'enter_address'.tr(),
                               border: const OutlineInputBorder(),
                               prefixIcon: const Icon(Icons.location_on),
@@ -683,79 +1251,54 @@ class _CreateCustomerScreenState extends State<CreateCustomerScreen> {
                             },
                           ),
                           const SizedBox(height: 16),
-                          TextFormField(
-                            controller: _commercialDeliveryAddressController,
-                            decoration: InputDecoration(
-                              labelText: 'delivery_address'.tr(),
-                              hintText: 'enter_address'.tr(),
-                              border: const OutlineInputBorder(),
-                              prefixIcon: const Icon(Icons.local_shipping),
-                            ),
-                          ),
-                          const SizedBox(height: 16),
-                          DropdownButtonFormField<Country_Model>(
+                          SearchableSelectField<Country_Model>(
+                            label: 'country'.tr(),
+                            hint: 'enter_country'.tr(),
+                            icon: Icons.public,
                             value: _selectedCommercialCountry,
-                            decoration: InputDecoration(
-                              labelText: 'country'.tr(),
-                              hintText: 'enter_country'.tr(),
-                              border: const OutlineInputBorder(),
-                              prefixIcon: const Icon(Icons.public),
-                            ),
-                            items: _countries.map((country) {
-                              return DropdownMenuItem(
-                                value: country,
-                                child: Text(country.name ?? ''),
-                              );
-                            }).toList(),
-                            onChanged: (value) {
-                              setState(() {
-                                _selectedCommercialCountry = value;
-                                _filterCommercialStatesByCountry(value);
-                              });
-                            },
+                            items: _countries,
+                            itemLabel: (c) => c.name ?? '',
+                            itemSearchText: (c) =>
+                                '${c.name ?? ''} ${c.sortname ?? ''}',
+                            itemLeading: (c) => _countryFlag(c),
+                            onChanged: (value) =>
+                                _applyCommercialCountry(value),
                           ),
                           const SizedBox(height: 16),
-                          DropdownButtonFormField<State_Model>(
+                          SearchableSelectField<State_Model>(
+                            label: 'state'.tr(),
+                            hint: 'enter_state'.tr(),
+                            icon: Icons.map,
                             value: _selectedCommercialState,
-                            decoration: InputDecoration(
-                              labelText: 'state'.tr(),
-                              hintText: 'enter_state'.tr(),
-                              border: const OutlineInputBorder(),
-                              prefixIcon: const Icon(Icons.map),
-                            ),
-                            items: _commercialStates.map((state) {
-                              return DropdownMenuItem(
-                                value: state,
-                                child: Text(state.name ?? ''),
-                              );
-                            }).toList(),
-                            onChanged: (value) {
-                              setState(() {
-                                _selectedCommercialState = value;
-                                _filterCommercialCitiesByState(value);
-                              });
-                            },
+                            items: _commercialStates,
+                            itemLabel: (s) => s.name ?? '',
+                            enabled: _selectedCommercialCountry != null,
+                            onChanged: (value) =>
+                                _applyCommercialState(value),
                           ),
                           const SizedBox(height: 16),
-                          DropdownButtonFormField<City_Model>(
+                          SearchableSelectField<City_Model>(
+                            label: 'city'.tr(),
+                            hint: 'enter_city'.tr(),
+                            icon: Icons.location_city,
                             value: _selectedCommercialCity,
-                            decoration: InputDecoration(
-                              labelText: 'city'.tr(),
-                              hintText: 'enter_city'.tr(),
-                              border: const OutlineInputBorder(),
-                              prefixIcon: const Icon(Icons.location_city),
-                            ),
-                            items: _commercialCities.map((city) {
-                              return DropdownMenuItem(
-                                value: city,
-                                child: Text(city.name ?? ''),
-                              );
-                            }).toList(),
-                            onChanged: (value) {
-                              setState(() {
-                                _selectedCommercialCity = value;
-                              });
-                            },
+                            items: _commercialCities,
+                            itemLabel: (c) => c.name ?? '',
+                            enabled: _selectedCommercialState != null,
+                            onChanged: (value) => _applyCommercialCity(value),
+                          ),
+                          const SizedBox(height: 16),
+                          SearchableSelectField<PostalCode_Model>(
+                            label: 'zip_code'.tr(),
+                            hint: 'enter_zip_code'.tr(),
+                            icon: Icons.markunread_mailbox,
+                            value: _selectedCommercialZip,
+                            items: _commercialZips,
+                            itemLabel: (z) => z.displayLabel,
+                            itemSearchText: (z) =>
+                                '${z.postalCode ?? ''} ${z.placeName ?? ''}',
+                            enabled: _selectedCommercialCountry != null,
+                            onChanged: (value) => _applyCommercialZip(value),
                           ),
                           const SizedBox(height: 16),
                           TextFormField(
@@ -767,125 +1310,98 @@ class _CreateCustomerScreenState extends State<CreateCustomerScreen> {
                               prefixIcon: const Icon(Icons.place),
                             ),
                           ),
-                          const SizedBox(height: 16),
-                          TextFormField(
-                            controller: _commercialZipCodeController,
-                            decoration: InputDecoration(
-                              labelText: 'zip_code'.tr(),
-                              hintText: 'enter_zip_code'.tr(),
-                              border: const OutlineInputBorder(),
-                              prefixIcon: const Icon(Icons.markunread_mailbox),
-                            ),
+                          const SizedBox(height: 8),
+                          CheckboxListTile(
+                            contentPadding: EdgeInsets.zero,
+                            controlAffinity: ListTileControlAffinity.leading,
+                            title: Text('same_as_commercial_address'.tr()),
+                            value: _sameAsCommercialAddress,
+                            onChanged: (value) {
+                              setState(() {
+                                _sameAsCommercialAddress = value ?? true;
+                                // Al marcar o desmarcar, despacho parte de commercial.
+                                _copyCommercialToDispatch();
+                              });
+                            },
                           ),
-                          const SizedBox(height: 16),
+                          const SizedBox(height: 8),
 
-                          // Dirección de Despacho
-                          _buildSectionTitle('dispatch_address'.tr()),
-                          TextFormField(
-                            controller: _dispatchAddressController,
-                            decoration: InputDecoration(
-                              labelText: 'address'.tr(),
-                              hintText: 'enter_address'.tr(),
-                              border: const OutlineInputBorder(),
-                              prefixIcon: const Icon(Icons.location_on),
+                          // Dirección de Despacho (oculta si = commercial)
+                          if (!_sameAsCommercialAddress) ...[
+                            _buildSectionTitle('dispatch_address'.tr()),
+                            TextFormField(
+                              controller: _dispatchAddressController,
+                              decoration: InputDecoration(
+                                labelText: 'address'.tr(),
+                                hintText: 'enter_address'.tr(),
+                                border: const OutlineInputBorder(),
+                                prefixIcon: const Icon(Icons.location_on),
+                              ),
                             ),
-                          ),
-                          const SizedBox(height: 16),
-                          TextFormField(
-                            controller: _dispatchDeliveryAddressController,
-                            decoration: InputDecoration(
-                              labelText: 'delivery_address'.tr(),
-                              hintText: 'enter_address'.tr(),
-                              border: const OutlineInputBorder(),
-                              prefixIcon: const Icon(Icons.local_shipping),
+                            const SizedBox(height: 16),
+                            SearchableSelectField<Country_Model>(
+                              label: 'country'.tr(),
+                              hint: 'enter_country'.tr(),
+                              icon: Icons.public,
+                              value: _selectedDispatchCountry,
+                              items: _countries,
+                              itemLabel: (c) => c.name ?? '',
+                              itemSearchText: (c) =>
+                                  '${c.name ?? ''} ${c.sortname ?? ''}',
+                              itemLeading: (c) => _countryFlag(c),
+                              onChanged: (value) =>
+                                  _applyDispatchCountry(value),
                             ),
-                          ),
-                          const SizedBox(height: 16),
-                          DropdownButtonFormField<Country_Model>(
-                            value: _selectedDispatchCountry,
-                            decoration: InputDecoration(
-                              labelText: 'country'.tr(),
-                              hintText: 'enter_country'.tr(),
-                              border: const OutlineInputBorder(),
-                              prefixIcon: const Icon(Icons.public),
+                            const SizedBox(height: 16),
+                            SearchableSelectField<State_Model>(
+                              label: 'state'.tr(),
+                              hint: 'enter_state'.tr(),
+                              icon: Icons.map,
+                              value: _selectedDispatchState,
+                              items: _dispatchStates,
+                              itemLabel: (s) => s.name ?? '',
+                              enabled: _selectedDispatchCountry != null,
+                              onChanged: (value) =>
+                                  _applyDispatchState(value),
                             ),
-                            items: _countries.map((country) {
-                              return DropdownMenuItem(
-                                value: country,
-                                child: Text(country.name ?? ''),
-                              );
-                            }).toList(),
-                            onChanged: (value) {
-                              setState(() {
-                                _selectedDispatchCountry = value;
-                                _filterDispatchStatesByCountry(value);
-                              });
-                            },
-                          ),
-                          const SizedBox(height: 16),
-                          DropdownButtonFormField<State_Model>(
-                            value: _selectedDispatchState,
-                            decoration: InputDecoration(
-                              labelText: 'state'.tr(),
-                              hintText: 'enter_state'.tr(),
-                              border: const OutlineInputBorder(),
-                              prefixIcon: const Icon(Icons.map),
+                            const SizedBox(height: 16),
+                            SearchableSelectField<City_Model>(
+                              label: 'city'.tr(),
+                              hint: 'enter_city'.tr(),
+                              icon: Icons.location_city,
+                              value: _selectedDispatchCity,
+                              items: _dispatchCities,
+                              itemLabel: (c) => c.name ?? '',
+                              enabled: _selectedDispatchState != null,
+                              onChanged: (value) =>
+                                  _applyDispatchCity(value),
                             ),
-                            items: _dispatchStates.map((state) {
-                              return DropdownMenuItem(
-                                value: state,
-                                child: Text(state.name ?? ''),
-                              );
-                            }).toList(),
-                            onChanged: (value) {
-                              setState(() {
-                                _selectedDispatchState = value;
-                                _filterDispatchCitiesByState(value);
-                              });
-                            },
-                          ),
-                          const SizedBox(height: 16),
-                          DropdownButtonFormField<City_Model>(
-                            value: _selectedDispatchCity,
-                            decoration: InputDecoration(
-                              labelText: 'city'.tr(),
-                              hintText: 'enter_city'.tr(),
-                              border: const OutlineInputBorder(),
-                              prefixIcon: const Icon(Icons.location_city),
+                            const SizedBox(height: 16),
+                            SearchableSelectField<PostalCode_Model>(
+                              label: 'zip_code'.tr(),
+                              hint: 'enter_zip_code'.tr(),
+                              icon: Icons.markunread_mailbox,
+                              value: _selectedDispatchZip,
+                              items: _dispatchZips,
+                              itemLabel: (z) => z.displayLabel,
+                              itemSearchText: (z) =>
+                                  '${z.postalCode ?? ''} ${z.placeName ?? ''}',
+                              enabled: _selectedDispatchCountry != null,
+                              onChanged: (value) =>
+                                  _applyDispatchZip(value),
                             ),
-                            items: _dispatchCities.map((city) {
-                              return DropdownMenuItem(
-                                value: city,
-                                child: Text(city.name ?? ''),
-                              );
-                            }).toList(),
-                            onChanged: (value) {
-                              setState(() {
-                                _selectedDispatchCity = value;
-                              });
-                            },
-                          ),
-                          const SizedBox(height: 16),
-                          TextFormField(
-                            controller: _dispatchZoneController,
-                            decoration: InputDecoration(
-                              labelText: 'zone'.tr(),
-                              hintText: 'enter_zone'.tr(),
-                              border: const OutlineInputBorder(),
-                              prefixIcon: const Icon(Icons.place),
+                            const SizedBox(height: 16),
+                            TextFormField(
+                              controller: _dispatchZoneController,
+                              decoration: InputDecoration(
+                                labelText: 'zone'.tr(),
+                                hintText: 'enter_zone'.tr(),
+                                border: const OutlineInputBorder(),
+                                prefixIcon: const Icon(Icons.place),
+                              ),
                             ),
-                          ),
-                          const SizedBox(height: 16),
-                          TextFormField(
-                            controller: _dispatchZipCodeController,
-                            decoration: InputDecoration(
-                              labelText: 'zip_code'.tr(),
-                              hintText: 'enter_zip_code'.tr(),
-                              border: const OutlineInputBorder(),
-                              prefixIcon: const Icon(Icons.markunread_mailbox),
-                            ),
-                          ),
-                          const SizedBox(height: 16),
+                            const SizedBox(height: 16),
+                          ],
                           TextFormField(
                             controller: _dispatchShippingNotesController,
                             decoration: InputDecoration(
@@ -897,17 +1413,8 @@ class _CreateCustomerScreenState extends State<CreateCustomerScreen> {
                           ),
                           const SizedBox(height: 16),
 
-                          // Información Adicional
+                          // Información Adicional (ERP ID oculto: no se usa al crear)
                           _buildSectionTitle('additional_information'.tr()),
-                          TextFormField(
-                            controller: _custIdKorController,
-                            decoration: InputDecoration(
-                              labelText: 'erp_id'.tr(),
-                              border: const OutlineInputBorder(),
-                              prefixIcon: const Icon(Icons.tag),
-                            ),
-                          ),
-                          const SizedBox(height: 16),
                           TextFormField(
                             controller: _discountController,
                             decoration: InputDecoration(
@@ -949,7 +1456,7 @@ class _CreateCustomerScreenState extends State<CreateCustomerScreen> {
                       color: Colors.white,
                       boxShadow: [
                         BoxShadow(
-                          color: Colors.black.withOpacity(0.1),
+                          color: Colors.black.withValues(alpha: 0.1),
                           blurRadius: 4,
                           offset: const Offset(0, -2),
                         ),
@@ -995,6 +1502,9 @@ class _CreateCustomerScreenState extends State<CreateCustomerScreen> {
     );
   }
 
+  /// Label con asterisco rojo para campos obligatorios.
+  String _reqLabel(String key) => '${key.tr()} *';
+
   Widget _buildSectionTitle(String title) {
     return Padding(
       padding: const EdgeInsets.only(top: 24, bottom: 16),
@@ -1009,122 +1519,37 @@ class _CreateCustomerScreenState extends State<CreateCustomerScreen> {
     );
   }
 
-  Widget _buildSellersMultiselect() {
-    return InkWell(
-      onTap: () => _showSellersDialog(),
-      child: InputDecorator(
-        decoration: InputDecoration(
-          labelText: 'sellers'.tr(),
-          hintText: _selectedSellers.isEmpty
-              ? 'select_sellers'.tr()
-              : '${_selectedSellers.length} ${'selected'.tr()}',
-          border: const OutlineInputBorder(),
-          prefixIcon: const Icon(Icons.people),
-          suffixIcon: const Icon(Icons.arrow_drop_down),
-        ),
-        child: Text(
-          _selectedSellers.isEmpty
-              ? ''
-              : _selectedSellers
-                  .map((seller) => seller.userName ?? '')
-                  .join(', '),
-          style: TextStyle(
-            color: _selectedSellers.isEmpty ? Colors.grey[600] : Colors.black87,
-          ),
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-        ),
+  Widget _buildAssignedSellerReadonly() {
+    final seller = _assignedSeller;
+    final label = seller == null
+        ? 'no_sellers_available'.tr()
+        : [
+            if ((seller.userName ?? '').trim().isNotEmpty) seller.userName!.trim(),
+            if ((seller.userEmail ?? '').trim().isNotEmpty)
+              seller.userEmail!.trim(),
+          ].where((s) => s.isNotEmpty).join(' · ');
+
+    return InputDecorator(
+      decoration: InputDecoration(
+        labelText: _reqLabel('sellers'),
+        border: const OutlineInputBorder(),
+        prefixIcon: const Icon(Icons.person),
+        filled: true,
+        fillColor: Colors.grey.shade100,
       ),
-    );
-  }
-
-  Future<void> _showSellersDialog() async {
-    final List<Seller_Model> tempSelectedSellers = List.from(_selectedSellers);
-
-    await showDialog(
-      context: context,
-      builder: (BuildContext context) {
-        return StatefulBuilder(
-          builder: (context, setDialogState) {
-            return AlertDialog(
-              title: Text('select_sellers'.tr()),
-              content: SizedBox(
-                width: double.maxFinite,
-                child: _sellers.isEmpty
-                    ? Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(20.0),
-                          child: Text('no_sellers_available'.tr()),
-                        ),
-                      )
-                    : ListView.builder(
-                        shrinkWrap: true,
-                        itemCount: _sellers.length,
-                        itemBuilder: (context, index) {
-                          final seller = _sellers[index];
-                          final isSelected =
-                              tempSelectedSellers.any((s) => s.id == seller.id);
-
-                          return CheckboxListTile(
-                            title: Text(
-                              seller.userName ??
-                                  '${'seller'.tr()} ${seller.id}',
-                              style: const TextStyle(fontSize: 16),
-                            ),
-                            subtitle: seller.userEmail != null
-                                ? Text(
-                                    seller.userEmail!,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: Colors.grey[600],
-                                    ),
-                                  )
-                                : null,
-                            value: isSelected,
-                            onChanged: (bool? value) {
-                              setDialogState(() {
-                                if (value == true) {
-                                  if (!tempSelectedSellers
-                                      .any((s) => s.id == seller.id)) {
-                                    tempSelectedSellers.add(seller);
-                                  }
-                                } else {
-                                  tempSelectedSellers
-                                      .removeWhere((s) => s.id == seller.id);
-                                }
-                              });
-                            },
-                          );
-                        },
-                      ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () {
-                    setDialogState(() {
-                      tempSelectedSellers.clear();
-                    });
-                  },
-                  child: Text('clear_all'.tr()),
-                ),
-                TextButton(
-                  onPressed: () => Navigator.of(context).pop(),
-                  child: Text('cancel'.tr()),
-                ),
-                ElevatedButton(
-                  onPressed: () {
-                    setState(() {
-                      _selectedSellers = List.from(tempSelectedSellers);
-                    });
-                    Navigator.of(context).pop();
-                  },
-                  child: Text('confirm'.tr()),
-                ),
-              ],
-            );
-          },
-        );
-      },
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              label.isNotEmpty ? label : 'seller'.tr(),
+              style: const TextStyle(color: Colors.black87),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          Icon(Icons.lock_outline, size: 18, color: Colors.grey.shade600),
+        ],
+      ),
     );
   }
 }

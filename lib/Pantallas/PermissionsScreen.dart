@@ -3,6 +3,8 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:permission_handler/permission_handler.dart' as permission_handler;
 import '../application/permission_manager.dart';
 import '../theme/app_theme.dart';
+import '../utils/SessionRestore.dart';
+import 'HomeScreen.dart';
 import 'LoginScreen.dart';
 
 class PermissionsScreen extends StatefulWidget {
@@ -52,9 +54,9 @@ class _PermissionsScreenState extends State<PermissionsScreen> {
         });
       }
 
-      // Si todos los permisos están otorgados, navegar al login
+      // Si todos los permisos están otorgados, continuar (Home si hay sesión)
       if (_allGranted) {
-        _navigateToLogin();
+        await _navigateAfterPermissions();
       } else {
         // Verificar si hay permisos permanentemente denegados
         final permanentlyDenied = _permissionStatuses.values
@@ -72,8 +74,14 @@ class _PermissionsScreenState extends State<PermissionsScreen> {
     }
   }
 
-  void _navigateToLogin() {
-    if (mounted) {
+  Future<void> _navigateAfterPermissions() async {
+    if (!mounted) return;
+    // Si ya hay sesión guardada, no pedir login otra vez
+    final sessionOk = await SessionRestore.restore();
+    if (!mounted) return;
+    if (sessionOk || SessionRestore.hasSavedSession) {
+      Navigator.of(context).pushReplacementNamed(HomeScreen.routeName);
+    } else {
       Navigator.of(context).pushReplacementNamed(LoginScreen.routeName);
     }
   }
@@ -114,7 +122,7 @@ class _PermissionsScreenState extends State<PermissionsScreen> {
     IconData icon;
     Color color;
 
-    if (status.isGranted) {
+    if (status.isGranted || status.isLimited) {
       icon = Icons.check_circle;
       color = Colors.green;
     } else if (status.isPermanentlyDenied) {
@@ -154,10 +162,21 @@ class _PermissionsScreenState extends State<PermissionsScreen> {
           gradient: AppTheme.primaryGradient,
         ),
         child: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(24.0),
-            child: SingleChildScrollView(
-              child: Column(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final isWide = constraints.maxWidth >= 600;
+              final maxContentWidth = isWide ? 420.0 : constraints.maxWidth;
+              final horizontalPad = isWide ? 48.0 : 24.0;
+
+              return Center(
+                child: SingleChildScrollView(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: horizontalPad,
+                    vertical: 24.0,
+                  ),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: maxContentWidth),
+                    child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                 // Icono
@@ -169,7 +188,7 @@ class _PermissionsScreenState extends State<PermissionsScreen> {
                     borderRadius: BorderRadius.circular(60),
                     boxShadow: [
                       BoxShadow(
-                        color: Colors.black.withOpacity(0.2),
+                        color: Colors.black.withValues(alpha: 0.2),
                         blurRadius: 20,
                         spreadRadius: 5,
                       ),
@@ -198,7 +217,7 @@ class _PermissionsScreenState extends State<PermissionsScreen> {
                 Text(
                   'permissions_description'.tr(),
                   style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                        color: Colors.white.withOpacity(0.9),
+                        color: Colors.white.withValues(alpha: 0.9),
                       ),
                   textAlign: TextAlign.center,
                 ),
@@ -211,7 +230,7 @@ class _PermissionsScreenState extends State<PermissionsScreen> {
                     borderRadius: BorderRadius.circular(16),
                     boxShadow: [
                       BoxShadow(
-                        color: Colors.black.withOpacity(0.1),
+                        color: Colors.black.withValues(alpha: 0.1),
                         blurRadius: 10,
                         spreadRadius: 2,
                       ),
@@ -260,7 +279,7 @@ class _PermissionsScreenState extends State<PermissionsScreen> {
                   SizedBox(
                     width: double.infinity,
                     child: ElevatedButton(
-                      onPressed: _navigateToLogin,
+                      onPressed: _navigateAfterPermissions,
                       style: ElevatedButton.styleFrom(
                         backgroundColor: Colors.white,
                         foregroundColor: AppTheme.primaryColor,
@@ -283,18 +302,21 @@ class _PermissionsScreenState extends State<PermissionsScreen> {
                 
                 // Botón de saltar (opcional)
                 TextButton(
-                  onPressed: _navigateToLogin,
+                  onPressed: _navigateAfterPermissions,
                   child: Text(
                     'skip'.tr(),
                     style: TextStyle(
-                      color: Colors.white.withOpacity(0.8),
+                      color: Colors.white.withValues(alpha: 0.8),
                       fontSize: 14,
                     ),
                   ),
                 ),
                 ],
               ),
-            ),
+                  ),
+                ),
+              );
+            },
           ),
         ),
       ),

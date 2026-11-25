@@ -92,6 +92,26 @@ class UsersDatabaseHelper {
         .delete('logged_users', where: 'user_id = ?', whereArgs: [userId]);
   }
 
+  /// Deja solo el usuario indicado en logged_users / historial / sesiones.
+  static Future<void> keepOnlyUser(int userId) async {
+    final db = await UsersDatabase.database;
+    if (userId > 0) {
+      await db.delete('logged_users',
+          where: 'user_id != ?', whereArgs: [userId]);
+      await db.delete('login_history',
+          where: 'user_id != ?', whereArgs: [userId]);
+      await db.delete('active_sessions',
+          where: 'user_id != ?', whereArgs: [userId]);
+      await db.delete('user_settings',
+          where: 'user_id != ?', whereArgs: [userId]);
+    } else {
+      await db.delete('logged_users');
+      await db.delete('login_history');
+      await db.delete('active_sessions');
+      await db.delete('user_settings');
+    }
+  }
+
   /// Registra un login en el historial
   static Future<int> logLogin(int userId,
       {String? loginIp,

@@ -1,20 +1,20 @@
-import 'dart:io';
-
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
-import 'package:upgrader/upgrader.dart';
-
 import 'application/application_global_keys.dart';
 import 'application/router.dart';
 import 'db/offline_saved_db.dart';
 import 'db/shared_pref.dart';
 import 'network/apis.dart';
 import 'Pantallas/SplashScreen.dart';
+import 'utils/AppForceUpdate.dart';
 import 'utils/notification/notifications.dart';
+import 'utils/platform_info.dart';
+import 'utils/sqflite_web_init_stub.dart'
+    if (dart.library.html) 'utils/sqflite_web_init.dart' as sqflite_web;
 import 'theme/app_theme.dart';
 
 void main() async {
@@ -30,7 +30,10 @@ void main() async {
   // ]);
   /// DB initialization
   await fullvendorsalesmanSharedPref.instance.init();
-  if (!kIsWeb) {
+  if (kIsWeb) {
+    // sqflite nativo no existe en navegador; IndexedDB vía WASM/ffi_web.
+    sqflite_web.initSqfliteForWeb();
+  } else {
     //await FullVendorSQLDB().init();
     await OfflineSavedDB().open();
   }
@@ -72,21 +75,31 @@ void main() async {
   };
   //defaultCustomerNotifier.addListener(defaultCustomerChangeListener);
 
-  var isIOS = Platform.isIOS;
-  if (isIOS) {
-    iosInfo = await deviceInfoPlugin.iosInfo;
-    deviceDetails = iosInfo?.name ?? "";
-    deviceDetails += ", ";
-    deviceDetails += iosInfo?.identifierForVendor ?? "";
-    versionName = iosInfo?.systemVersion ?? "";
-    versionCode = iosInfo?.systemVersion ?? "";
-  } else {
-    androidInfo = await deviceInfoPlugin.androidInfo;
-    deviceDetails = androidInfo?.brand ?? "";
-    deviceDetails += ", ";
-    deviceDetails += androidInfo?.model ?? "";
-    deviceDetails += ", ";
-    deviceDetails += androidInfo?.id ?? "";
+  try {
+    if (kIsWeb) {
+      final web = await deviceInfoPlugin.webBrowserInfo;
+      deviceDetails =
+          '${web.browserName.name}, ${web.platform ?? ''}, ${web.userAgent ?? ''}';
+    } else if (isIOSPlatform) {
+      iosInfo = await deviceInfoPlugin.iosInfo;
+      deviceDetails = iosInfo?.name ?? "";
+      deviceDetails += ", ";
+      deviceDetails += iosInfo?.identifierForVendor ?? "";
+      versionName = iosInfo?.systemVersion ?? "";
+      versionCode = iosInfo?.systemVersion ?? "";
+    } else if (isAndroidPlatform) {
+      androidInfo = await deviceInfoPlugin.androidInfo;
+      deviceDetails = androidInfo?.brand ?? "";
+      deviceDetails += ", ";
+      deviceDetails += androidInfo?.model ?? "";
+      deviceDetails += ", ";
+      deviceDetails += androidInfo?.id ?? "";
+    } else {
+      deviceDetails = defaultTargetPlatform.name;
+    }
+  } catch (e) {
+    if (kDebugMode) print('deviceInfo: $e');
+    deviceDetails = kIsWeb ? 'web' : defaultTargetPlatform.name;
   }
   var packageInfo = await PackageInfo.fromPlatform();
   versionName = packageInfo.version;
@@ -132,29 +145,14 @@ class MyApp extends StatelessWidget {
       locale: context.locale,
       initialRoute: SplashScreen.routeName,
       scrollBehavior: const MaterialScrollBehavior().copyWith(
-        physics: Platform.isIOS ? const BouncingScrollPhysics() : null,
+        physics: isIOSPlatform ? const BouncingScrollPhysics() : null,
       ),
       onGenerateRoute: (settings) {
         debugPrint("Route: ${settings.name}");
         Widget Function(BuildContext)? route = routesMap[settings.name];
         if (route != null) {
           return CupertinoPageRoute(
-            builder: (context) {
-              Widget child = route(context);
-              if (settings.name != "/") {
-                child = UpgradeAlert(
-                  shouldPopScope: () => false,
-                  dialogStyle: Platform.isIOS
-                      ? UpgradeDialogStyle.cupertino
-                      : UpgradeDialogStyle.material,
-                  showIgnore: false,
-                  showLater: false,
-                  showReleaseNotes: false,
-                  child: child,
-                );
-              }
-              return child;
-            },
+            builder: (context) => route(context),
             settings: settings,
           );
         }
@@ -183,7 +181,11 @@ class MyApp extends StatelessWidget {
       key: fullvendorsalesman().key,
       scaffoldMessengerKey: fullvendorsalesman().scaffoldMessengerKey,
       builder: (context, child) {
-        return child!;
+        // Verifica Play Store / App Store; si hay versión mayor, bloquea la app.
+        return AppForceUpdate.wrap(
+          navigatorKey: fullvendorsalesman().navigationKey,
+          child: child ?? const SizedBox.shrink(),
+        );
       },
     );
   }

@@ -1,7 +1,8 @@
-import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:path/path.dart';
-import 'package:path_provider/path_provider.dart';
+import '../utils/app_documents.dart';
+// getDatabasesPath via sqflite
 
 /// Clase para manejar la base de datos local del usuario
 class UserDatabase {
@@ -16,11 +17,16 @@ class UserDatabase {
     return _database!;
   }
 
+  static Future<String> _dbPath([int? userId]) async {
+    final name =
+        userId == null ? '$_databaseName.db' : '${_databaseName}_$userId.db';
+    if (kIsWeb) return name;
+    return join(await appDocumentsPath(), name);
+  }
+
   /// Inicializa la base de datos
   static Future<Database> _initDatabase() async {
-    // Obtener el directorio de documentos
-    Directory documentsDirectory = await getApplicationDocumentsDirectory();
-    String path = join(documentsDirectory.path, '$_databaseName.db');
+    final path = await _dbPath();
 
     return await openDatabase(
       path,
@@ -185,6 +191,8 @@ class UserDatabase {
         app_access_salesman INTEGER,
         company_id INTEGER,
         company_name TEXT,
+        company_logo TEXT,
+        user_image TEXT,
         company_roles_type TEXT,
         company_roles_abilities TEXT,
         login_timestamp TEXT,
@@ -206,8 +214,7 @@ class UserDatabase {
 
   /// Crea una nueva base de datos para un usuario específico
   static Future<Database> createUserDatabase(int userId) async {
-    Directory documentsDirectory = await getApplicationDocumentsDirectory();
-    String path = join(documentsDirectory.path, '${_databaseName}_$userId.db');
+    final path = await _dbPath(userId);
 
     return await openDatabase(
       path,
@@ -219,16 +226,12 @@ class UserDatabase {
 
   /// Obtiene la base de datos del usuario actual
   static Future<Database> getUserDatabase(int userId) async {
-    Directory documentsDirectory = await getApplicationDocumentsDirectory();
-    String path = join(documentsDirectory.path, '${_databaseName}_$userId.db');
+    final path = await _dbPath(userId);
 
-    // Verificar si el archivo existe
-    if (await File(path).exists()) {
+    if (kIsWeb || await fileExists(path)) {
       return await openDatabase(path);
-    } else {
-      // Crear la base de datos si no existe
-      return await createUserDatabase(userId);
     }
+    return await createUserDatabase(userId);
   }
 
   /// Cierra la base de datos actual
@@ -241,11 +244,40 @@ class UserDatabase {
 
   /// Elimina la base de datos del usuario
   static Future<void> deleteUserDatabase(int userId) async {
-    Directory documentsDirectory = await getApplicationDocumentsDirectory();
-    String path = join(documentsDirectory.path, '${_databaseName}_$userId.db');
+    final path = await _dbPath(userId);
+    await deleteFileIfExists(path);
+    await deleteFileIfExists('$path-wal');
+    await deleteFileIfExists('$path-shm');
+  }
 
-    if (await File(path).exists()) {
-      await File(path).delete();
+  /// Borra todas las BD por usuario (`fullvendorData_<id>.db`) en docs + db path.
+  static Future<void> deleteAllUserDatabases() async {
+    await closeDatabase();
+    if (kIsWeb) return;
+    Future<void> wipe(String dirPath) async {
+      final names = await listFilesInDirectory(dirPath);
+      for (final name in names) {
+        final lower = name.toLowerCase();
+        if (!lower.startsWith('fullvendordata')) continue;
+        if (!(lower.endsWith('.db') ||
+            lower.endsWith('.db-wal') ||
+            lower.endsWith('.db-shm') ||
+            lower.endsWith('.db-journal'))) {
+          continue;
+        }
+        await deleteFileIfExists(join(dirPath, name));
+      }
+    }
+
+    try {
+      await wipe(await appDocumentsPath());
+    } catch (e) {
+      print('⚠️ UserDatabase wipe documents: $e');
+    }
+    try {
+      await wipe(await getDatabasesPath());
+    } catch (e) {
+      print('⚠️ UserDatabase wipe databasesPath: $e');
     }
   }
 

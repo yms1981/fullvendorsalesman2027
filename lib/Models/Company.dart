@@ -1,28 +1,59 @@
+import 'json_parsers.dart';
+
 class Company {
   final int? companyId;
   final String? name;
+  final String? logo;
   final Roles? roles;
 
   Company({
     this.companyId,
     this.name,
+    this.logo,
     this.roles,
   });
 
   factory Company.fromJson(Map<String, dynamic> json) {
     return Company(
-      companyId: json['company_id'] as int?,
-      name: json['name'] as String?,
-      roles: json['roles'] != null
-          ? Roles.fromJson(json['roles'] as Map<String, dynamic>)
-          : null,
+      companyId: JsonParsers.asInt(json['company_id'] ?? json['id']),
+      name: JsonParsers.asString(json['name'] ?? json['company_name']),
+      logo: JsonParsers.resolveCompanyAvatarUrl(json),
+      roles: _parseRoles(json['roles']),
     );
+  }
+
+  static Roles? _parseRoles(dynamic rolesJson) {
+    if (rolesJson == null) return null;
+
+    // Formato esperado: { "type": "...", "abilities": [...] }
+    final asMap = JsonParsers.asMap(rolesJson);
+    if (asMap != null) {
+      return Roles.fromJson(asMap);
+    }
+
+    // Formato alternativo: ["manager", "manage_users", ...]
+    if (rolesJson is List) {
+      final abilities = rolesJson.map((e) => e.toString()).toList();
+      return Roles(
+        type: abilities.isNotEmpty ? abilities.first : null,
+        abilities: abilities,
+      );
+    }
+
+    if (rolesJson is String && rolesJson.isNotEmpty) {
+      return Roles(type: rolesJson, abilities: [rolesJson]);
+    }
+
+    return null;
   }
 
   Map<String, dynamic> toJson() {
     return {
       'company_id': companyId,
       'name': name,
+      'logo': logo,
+      // Persistir también como avatar_url (así viene del login API)
+      'avatar_url': logo,
       'roles': roles?.toJson(),
     };
   }
@@ -30,18 +61,20 @@ class Company {
   Company copyWith({
     int? companyId,
     String? name,
+    String? logo,
     Roles? roles,
   }) {
     return Company(
       companyId: companyId ?? this.companyId,
       name: name ?? this.name,
+      logo: logo ?? this.logo,
       roles: roles ?? this.roles,
     );
   }
 
   @override
   String toString() {
-    return 'Company{companyId: $companyId, name: $name, roles: $roles}';
+    return 'Company{companyId: $companyId, name: $name, logo: $logo, roles: $roles}';
   }
 
   @override
@@ -50,12 +83,13 @@ class Company {
     return other is Company &&
         other.companyId == companyId &&
         other.name == name &&
+        other.logo == logo &&
         other.roles == roles;
   }
 
   @override
   int get hashCode {
-    return Object.hash(companyId, name, roles);
+    return Object.hash(companyId, name, logo, roles);
   }
 }
 
@@ -69,11 +103,14 @@ class Roles {
   });
 
   factory Roles.fromJson(Map<String, dynamic> json) {
+    List<String>? abilities;
+    if (json['abilities'] != null && json['abilities'] is List) {
+      abilities =
+          (json['abilities'] as List).map((e) => e.toString()).toList();
+    }
     return Roles(
-      type: json['type'] as String?,
-      abilities: json['abilities'] != null
-          ? List<String>.from(json['abilities'] as List)
-          : null,
+      type: JsonParsers.asString(json['type']),
+      abilities: abilities,
     );
   }
 

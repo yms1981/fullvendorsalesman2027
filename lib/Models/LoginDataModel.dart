@@ -4,6 +4,7 @@ import '../db/shared_pref.dart';
 import 'User.dart';
 import 'AppAccess.dart';
 import 'Company.dart';
+import 'json_parsers.dart';
 
 class LoginDataModel {
   final User? user;
@@ -18,18 +19,92 @@ class LoginDataModel {
 
   // Constructor desde JSON
   factory LoginDataModel.fromJson(Map<String, dynamic> json) {
+    User? user;
+    final userMap = JsonParsers.asMap(json['user']);
+    if (userMap != null) {
+      user = User.fromJson(userMap);
+    }
+
+    // Algunas APIs envían el token en la raíz en lugar de dentro de user
+    final rootToken = JsonParsers.asString(json['token']);
+    if (user != null &&
+        (user.token == null || user.token!.isEmpty) &&
+        rootToken != null &&
+        rootToken.isNotEmpty) {
+      user = user.copyWith(token: rootToken);
+    }
+
+    final appAccessMap = JsonParsers.asMap(json['app_access']);
+    final appAccess =
+        appAccessMap != null ? AppAccess.fromJson(appAccessMap) : null;
+
+    final companiesJson = json['companies'] ?? json['company'];
+
+    List<Company>? companies;
+    if (companiesJson is List) {
+      companies = companiesJson
+          .map((e) => Company.fromJson(JsonParsers.asMap(e) ?? {}))
+          .toList();
+    } else {
+      final single = JsonParsers.asMap(companiesJson);
+      if (single != null) {
+        companies = [Company.fromJson(single)];
+      }
+    }
+
+    // Login salesman: compañías vienen en app_access.salesman.companies
+    if (companies == null || companies.isEmpty) {
+      companies = appAccess?.salesman?.companies ??
+          appAccess?.company?.companies ??
+          appAccess?.warehouse?.companies ??
+          appAccess?.marketplace?.companies;
+    }
+
+    // Logo de compañía también puede venir en la raíz del login
+    // (NO usar avatar_url de raíz: puede confundirse con el del usuario)
+    final rootLogo = JsonParsers.firstImageUrl(json, const [
+      'company_logo',
+      'logo',
+      'logo_url',
+      'company_image',
+    ]);
+    if (rootLogo != null &&
+        rootLogo.isNotEmpty &&
+        companies != null &&
+        companies.isNotEmpty) {
+      final first = companies.first;
+      if ((first.logo ?? '').trim().isEmpty) {
+        companies = [
+          first.copyWith(logo: rootLogo),
+          ...companies.skip(1),
+        ];
+      }
+    }
+
+    // Asegurar logos desde salesman si alguna compañía quedó sin logo
+    final salesmanCos = appAccess?.salesman?.companies;
+    if (companies != null &&
+        salesmanCos != null &&
+        salesmanCos.isNotEmpty) {
+      companies = companies!.map((c) {
+        if ((c.logo ?? '').trim().isNotEmpty) return c;
+        for (final s in salesmanCos) {
+          final logo = (s.logo ?? '').trim();
+          if (logo.isEmpty) continue;
+          if ((c.companyId ?? 0) > 0 &&
+              (c.companyId ?? 0) == (s.companyId ?? 0)) {
+            return c.copyWith(logo: logo);
+          }
+        }
+        final fallback = (salesmanCos.first.logo ?? '').trim();
+        return fallback.isNotEmpty ? c.copyWith(logo: fallback) : c;
+      }).toList();
+    }
+
     return LoginDataModel(
-      user: json['user'] != null
-          ? User.fromJson(json['user'] as Map<String, dynamic>)
-          : null,
-      appAccess: json['app_access'] != null
-          ? AppAccess.fromJson(json['app_access'] as Map<String, dynamic>)
-          : null,
-      companies: json['companies'] != null
-          ? (json['companies'] as List)
-              .map((e) => Company.fromJson(e as Map<String, dynamic>))
-              .toList()
-          : null,
+      user: user,
+      appAccess: appAccess,
+      companies: companies,
     );
   }
 
@@ -43,8 +118,14 @@ class LoginDataModel {
   }
 
   Future<void> save() async {
-    String jsonEncoded = jsonEncode(toJson());
-    fullvendorsalesmanSharedPref.instance.userInfo = jsonEncoded;
+    final map = toJson();
+    // Do not keep auth token in plaintext SharedPreferences (userInfo).
+    final userMap = map['user'];
+    if (userMap is Map) {
+      userMap.remove('token');
+      userMap.remove('password');
+    }
+    fullvendorsalesmanSharedPref.instance.userInfo = jsonEncode(map);
   }
 
   // Método para crear una copia con algunos campos modificados

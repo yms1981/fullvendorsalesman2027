@@ -1,9 +1,11 @@
 import 'dart:async';
-import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+
+import '../platform_info.dart';
 
 final FlutterLocalNotificationsPlugin flutterLocalNotificationsPlugin =
     FlutterLocalNotificationsPlugin();
@@ -49,7 +51,8 @@ class NotificationHelper {
       FlutterLocalNotificationsPlugin();
 
   static Future<bool> checkIsNotificationAllowed() async {
-    var isIOS = Platform.isIOS;
+    if (kIsWeb) return false;
+    var isIOS = isIOSPlatform;
     if (isIOS) {
       return (await flutterLocalNotificationsPlugin
                   .resolvePlatformSpecificImplementation<
@@ -67,6 +70,7 @@ class NotificationHelper {
   }
 
   static Future<void> initialize() async {
+    if (kIsWeb) return;
     const AndroidInitializationSettings androidNotificationSetting =
         AndroidInitializationSettings('@mipmap/launcher_icon');
     InitializationSettings initializationSettings = InitializationSettings(
@@ -121,7 +125,7 @@ class NotificationHelper {
         progressText = "Download completed.";
         _notificationsPlugin.cancel(notificationId!);
       } else {
-        var delayInMs = Platform.isIOS ? 500 : 0;
+        var delayInMs = isIOSPlatform ? 500 : 0;
         timer = Timer(Duration(milliseconds: delayInMs), () async {
           await _notificationsPlugin.show(
             notificationId!,
@@ -137,7 +141,8 @@ class NotificationHelper {
 
   // function to ask notification permission
   static Future<bool?> askNotificationPermission() async {
-    var isIOS = Platform.isIOS;
+    if (kIsWeb) return false;
+    var isIOS = isIOSPlatform;
     var notificationPlugIn = flutterLocalNotificationsPlugin;
     bool? isAllowed;
     if (isIOS) {
@@ -248,5 +253,42 @@ class NotificationHelper {
   static Future<void> cancelImageSyncNotification({int? notificationId}) async {
     notificationId ??= 1001;
     await _notificationsPlugin.cancel(notificationId);
+  }
+
+  /// Notificación de nuevos mensajes del chat empresarial
+  static Future<void> showChatNotification({
+    required String title,
+    required String body,
+    int notificationId = 2101,
+  }) async {
+    const AndroidNotificationDetails androidDetails = AndroidNotificationDetails(
+      'company_chat_channel',
+      'Company Chat',
+      channelDescription: 'Notificaciones de mensajes del chat empresarial',
+      importance: Importance.high,
+      priority: Priority.high,
+      playSound: true,
+      enableVibration: true,
+      icon: '@mipmap/launcher_icon',
+    );
+
+    const DarwinNotificationDetails iosDetails = DarwinNotificationDetails(
+      presentAlert: true,
+      presentBadge: true,
+      presentSound: true,
+    );
+
+    const NotificationDetails details = NotificationDetails(
+      android: androidDetails,
+      iOS: iosDetails,
+    );
+
+    await _notificationsPlugin.show(
+      notificationId,
+      title,
+      body,
+      details,
+      payload: 'company_chat',
+    );
   }
 }

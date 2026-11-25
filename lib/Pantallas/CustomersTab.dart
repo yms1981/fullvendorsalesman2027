@@ -1,17 +1,20 @@
-import 'dart:async';
-import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:easy_localization/easy_localization.dart';
-import 'package:flutter_map/flutter_map.dart';
-import 'package:latlong2/latlong.dart';
-import 'package:http/http.dart' as http;
+import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../theme/app_theme.dart';
 import '../Models/Customers.dart';
 import '../Models/Country_Model.dart';
+import '../Models/CatalogLink_Model.dart';
 import '../network/apis.dart';
+import '../network/telecom_apis.dart';
+import '../utils/CatalogMessageHelper.dart';
 import '../utils/ConnectivityHelper.dart';
+import '../utils/NumberFormatters.dart';
+import '../utils/PhoneFormatter.dart';
 import 'CreateCustomerScreen.dart';
+import 'CustomerDetailsScreen.dart';
 
 class CustomersTab extends StatefulWidget {
   const CustomersTab({super.key});
@@ -49,246 +52,17 @@ class _CustomersTabState extends State<CustomersTab> {
     }
   }
   
-  /// Busca un país por nombre
   Country_Model? _findCountryByName(String? countryName) {
-    if (countryName == null || countryName.isEmpty) return null;
-    try {
-      return _countries.firstWhere(
-        (country) => country.name?.toLowerCase() == countryName.toLowerCase(),
-        orElse: () => Country_Model(),
-      );
-    } catch (e) {
-      return null;
-    }
+    return PhoneFormatter.findCountryByName(_countries, countryName);
   }
-  
-  /// Obtiene la ruta de la bandera basada en el sortname
+
   String? _getFlagPath(String? sortname) {
     if (sortname == null || sortname.isEmpty) return null;
-    // Los archivos de banderas están en assets/flags y se nombran con el sortname en minúsculas
     return 'assets/flags/${sortname.toLowerCase()}.png';
   }
-  
-  /// Verifica si el teléfono ya tiene el código del país
-  bool _hasCountryCode(String? phone, String? phonecode) {
-    if (phone == null || phone.isEmpty || phonecode == null || phonecode.isEmpty) {
-      return false;
-    }
-    
-    // Limpiar el teléfono de caracteres no numéricos excepto +
-    final cleanPhone = phone.replaceAll(RegExp(r'[^\d+]'), '');
-    
-    // Verificar si comienza con + seguido del código del país
-    if (cleanPhone.startsWith('+')) {
-      final codeWithoutPlus = phonecode.replaceAll(RegExp(r'[^\d]'), '');
-      return cleanPhone.startsWith('+$codeWithoutPlus');
-    }
-    
-    // Verificar si comienza directamente con el código del país
-    final codeWithoutPlus = phonecode.replaceAll(RegExp(r'[^\d]'), '');
-    return cleanPhone.startsWith(codeWithoutPlus);
-  }
-  
-  /// Completa el teléfono con el código del país si no lo tiene
-  String _completePhoneWithCountryCode(String? phone, String? phonecode) {
-    // Si el teléfono está vacío o en blanco, retornar vacío
-    if (phone == null || phone.trim().isEmpty) {
-      return '';
-    }
-    
-    final cleanPhone = phone.trim();
-    
-    // Si después de limpiar está vacío, retornar vacío
-    if (cleanPhone.isEmpty) {
-      return '';
-    }
-    
-    // Si no hay código de país, retornar el teléfono tal cual
-    if (phonecode == null || phonecode.trim().isEmpty) {
-      return cleanPhone;
-    }
-    
-    // Si ya tiene el código del país, retornar tal cual
-    if (_hasCountryCode(cleanPhone, phonecode)) {
-      return cleanPhone;
-    }
-    
-    // Limpiar el teléfono de caracteres no numéricos
-    final digitsOnly = cleanPhone.replaceAll(RegExp(r'[^\d]'), '');
-    
-    // Si no quedan dígitos, retornar vacío
-    if (digitsOnly.isEmpty) {
-      return '';
-    }
-    
-    // Limpiar el código del país
-    final cleanCode = phonecode.replaceAll(RegExp(r'[^\d]'), '');
-    
-    // Si el código está vacío, retornar el teléfono tal cual
-    if (cleanCode.isEmpty) {
-      return cleanPhone;
-    }
-    
-    // Agregar el código del país con +
-    return '+$cleanCode$digitsOnly';
-  }
-  
-  /// Formatea el teléfono usando el phonemask del país
-  String _formatPhoneWithMask(String phone, String? phonemask) {
-    if (phonemask == null || phonemask.isEmpty) {
-      return phone;
-    }
-    
-    // Limpiar el teléfono de caracteres no numéricos excepto +
-    String cleanPhone = phone.replaceAll(RegExp(r'[^\d+]'), '');
-    
-    if (cleanPhone.isEmpty) {
-      return '';
-    }
-    
-    // Si el teléfono tiene +, mantenerlo, si no agregarlo si el mask lo tiene
-    bool hasPlus = cleanPhone.startsWith('+');
-    if (!hasPlus && phonemask.startsWith('+')) {
-      cleanPhone = '+$cleanPhone';
-      hasPlus = true;
-    }
-    
-    // Si el teléfono tiene + pero el mask no, remover el + temporalmente
-    if (hasPlus && !phonemask.startsWith('+')) {
-      cleanPhone = cleanPhone.substring(1);
-    }
-    
-    // Extraer solo los dígitos para el formateo
-    final digits = cleanPhone.replaceAll(RegExp(r'[^\d]'), '');
-    
-    if (digits.isEmpty) {
-      return '';
-    }
-    
-    // Contar cuántos dígitos se necesitan según el mask
-    int requiredDigits = 0;
-    for (int i = 0; i < phonemask.length; i++) {
-      final char = phonemask[i];
-      if (char == '#' || char == '0' || char == '9' || char == 'X' || char == 'x') {
-        requiredDigits++;
-      }
-    }
-    
-    // Si no hay suficientes dígitos para completar el mask, retornar vacío
-    if (digits.length < requiredDigits) {
-      return '';
-    }
-    
-    // Aplicar el formateo
-    String formatted = phonemask;
-    int digitIndex = 0;
-    
-    // Reemplazar los caracteres de formato con los dígitos del teléfono
-    for (int i = 0; i < formatted.length && digitIndex < digits.length; i++) {
-      final char = formatted[i];
-      if (char == '#' || char == '0' || char == '9' || char == 'X' || char == 'x') {
-        formatted = formatted.substring(0, i) + 
-                   digits[digitIndex] + 
-                   formatted.substring(i + 1);
-        digitIndex++;
-      }
-    }
-    
-    // Si quedan caracteres de formato sin reemplazar, el teléfono no está completo
-    if (formatted.contains('#') || formatted.contains('X') || formatted.contains('x')) {
-      return '';
-    }
-    
-    return formatted;
-  }
-  
-  /// Verifica si el teléfono está completo según el phonemask
-  bool _isPhoneComplete(String phone, String? phonemask, String? phonecode) {
-    if (phone.isEmpty) return false;
-    
-    // Limpiar el teléfono de caracteres no numéricos excepto +
-    final cleanPhone = phone.replaceAll(RegExp(r'[^\d+]'), '');
-    final digits = cleanPhone.replaceAll(RegExp(r'[^\d]'), '');
-    
-    // Si no hay mask, considerar completo si tiene al menos 7 dígitos (sin contar código de país)
-    if (phonemask == null || phonemask.isEmpty) {
-      // Si tiene código de país, restarlo de la cuenta
-      int codeLength = 0;
-      if (phonecode != null && phonecode.isNotEmpty) {
-        codeLength = phonecode.replaceAll(RegExp(r'[^\d]'), '').length;
-      }
-      final phoneDigits = digits.length - codeLength;
-      return phoneDigits >= 7;
-    }
-    
-    // Contar cuántos dígitos se esperan según el mask (sin contar el + si existe)
-    int expectedDigits = 0;
-    for (int i = 0; i < phonemask.length; i++) {
-      final char = phonemask[i];
-      if (char == '#' || char == '0' || char == '9' || char == 'X' || char == 'x') {
-        expectedDigits++;
-      }
-    }
-    
-    // Verificar si tiene todos los dígitos esperados
-    // Si el teléfono ya tiene el código del país, debe tener todos los dígitos
-    // Si no tiene el código, debe tener al menos los dígitos del número local
-    if (_hasCountryCode(phone, phonecode)) {
-      // Ya tiene código, debe tener todos los dígitos esperados
-      return digits.length >= expectedDigits;
-    } else {
-      // No tiene código, debe tener al menos los dígitos del número local
-      int codeLength = 0;
-      if (phonecode != null && phonecode.isNotEmpty) {
-        codeLength = phonecode.replaceAll(RegExp(r'[^\d]'), '').length;
-      }
-      final localDigits = expectedDigits - codeLength;
-      return digits.length >= localDigits;
-    }
-  }
-  
-  /// Obtiene el teléfono formateado para mostrar
+
   String _getFormattedPhone(String? phone, Country_Model? country) {
-    // Si el teléfono está vacío, null o solo espacios en blanco, retornar vacío sin aplicar nada
-    if (phone == null || phone.trim().isEmpty) {
-      return '';
-    }
-    
-    // Limpiar espacios en blanco
-    final cleanPhone = phone.trim();
-    
-    // Si después de limpiar está vacío, retornar vacío
-    if (cleanPhone.isEmpty) {
-      return '';
-    }
-    
-    // Si no hay país, retornar el teléfono tal cual (sin formateo)
-    if (country == null) {
-      return cleanPhone;
-    }
-    
-    // Verificar si el teléfono está completo antes de formatear
-    if (!_isPhoneComplete(cleanPhone, country.phonemask, country.phonecode)) {
-      return '';
-    }
-    
-    // Completar con código del país si no lo tiene
-    final phoneWithCode = _completePhoneWithCountryCode(cleanPhone, country.phonecode);
-    
-    // Si después de completar está vacío, retornar vacío
-    if (phoneWithCode.isEmpty) {
-      return '';
-    }
-    
-    // Formatear con el mask si existe
-    final formatted = _formatPhoneWithMask(phoneWithCode, country.phonemask);
-    
-    // Si el formateo resultó en vacío, retornar vacío
-    if (formatted.isEmpty) {
-      return '';
-    }
-    
-    return formatted;
+    return PhoneFormatter.formatForDisplay(phone, country);
   }
 
   @override
@@ -297,7 +71,7 @@ class _CustomersTabState extends State<CustomersTab> {
     super.dispose();
   }
 
-  /// Carga clientes siempre desde la base de datos local
+  /// Carga clientes desde la BD local (tras sync).
   Future<void> _loadCustomers() async {
     setState(() {
       _isLoading = true;
@@ -305,7 +79,6 @@ class _CustomersTabState extends State<CustomersTab> {
     });
 
     try {
-      // Siempre leer desde base de datos local
       print('📦 Obteniendo clientes de la base de datos local...');
       await _loadCustomersFromDatabase();
     } catch (e) {
@@ -319,58 +92,55 @@ class _CustomersTabState extends State<CustomersTab> {
     }
   }
 
-  /// Refresca clientes desde la API (si hay internet) y actualiza la BD
+  /// Refresh: API → BD local → UI. Sin Refresh, la lista siempre es local.
   Future<void> _refreshCustomersFromAPI() async {
+    final online = await ConnectivityHelper.hasInternetConnection();
+    if (!online) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('no_internet_connection'.tr()),
+          backgroundColor: Colors.orange,
+        ),
+      );
+      await _loadCustomers();
+      return;
+    }
+
+    if (!mounted) return;
     setState(() {
       _isLoading = true;
       _errorMessage = null;
     });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('syncing'.tr()),
+        backgroundColor: AppTheme.primaryColor,
+        duration: const Duration(seconds: 1),
+      ),
+    );
 
     try {
-      // Verificar conectividad
-      final hasConnection = await ConnectivityHelper.hasInternetConnection();
-      
-      if (hasConnection) {
-        print('🔄 Refrescando clientes desde la API...');
-        
-        // Obtener clientes desde la API
-        final customersFromAPI = await Apis.instance.getCustomers();
-        
-        if (customersFromAPI != null && customersFromAPI.isNotEmpty) {
-          // Actualizar base de datos
-          await Apis.instance.saveCustomersToDatabase(customersFromAPI);
-          print('✅ Clientes actualizados en base de datos');
-          
-          // Recargar desde BD local
-          await _loadCustomersFromDatabase();
-        } else {
-          // Si la API no devuelve datos, leer de BD local
-          await _loadCustomersFromDatabase();
-        }
-      } else {
-        // Sin conexión: mostrar mensaje y leer desde base de datos local
-        print('📵 Sin conexión - Obteniendo clientes de la base de datos local...');
-        await _loadCustomersFromDatabase();
-        
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('no_internet_connection'.tr()),
-              backgroundColor: Colors.orange,
-            ),
-          );
-        }
-      }
-    } catch (e) {
-      print('❌ Error refrescando clientes desde API: $e');
-      // En caso de error, intentar desde base de datos local
-      print('🔄 Intentando obtener clientes desde base de datos local...');
+      await Apis.instance.getCustomers(forceRemote: true);
       await _loadCustomersFromDatabase();
-      
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('${_customers.length} ${'customers'.tr()}'),
+          backgroundColor: Colors.green,
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    } catch (e) {
+      print('❌ Refresh clientes: $e');
       if (mounted) {
+        setState(() {
+          _errorMessage = e.toString();
+          _isLoading = false;
+        });
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('error_refreshing_customers'.tr()),
+            content: Text('${'sync_error'.tr()}: $e'),
             backgroundColor: Colors.red,
           ),
         );
@@ -592,7 +362,7 @@ class _CustomersTabState extends State<CustomersTab> {
     final flagPath = _getFlagPath(country?.sortname);
     
     // Calcular altura mínima para mantener todos los cards del mismo tamaño
-    const double minCardHeight = 180.0;
+    const double minCardHeight = 260.0;
     
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
@@ -763,7 +533,7 @@ class _CustomersTabState extends State<CustomersTab> {
                 const SizedBox(height: 8),
               ],
 
-              if (customer.hasCommercialAddress || customer.commercialLocationDisplay.isNotEmpty) ...[
+              if (customer.cardAddressDisplay.isNotEmpty) ...[
                 Row(
                   children: [
                     Icon(Icons.location_on,
@@ -771,15 +541,112 @@ class _CustomersTabState extends State<CustomersTab> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        customer.commercialLocationDisplay.isNotEmpty
-                            ? customer.commercialLocationDisplay
-                            : customer.commercialAddress ?? '',
+                        customer.cardAddressDisplay,
                         style: TextStyle(
                           fontSize: 14,
                           color: Colors.grey.shade700,
                         ),
-                        maxLines: 2,
+                        maxLines: 3,
                         overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+              ],
+
+              // Saldo / balance del cliente
+              Container(
+                width: double.infinity,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: (customer.balanceAsDouble < 0)
+                      ? Colors.red.shade50
+                      : AppTheme.primaryColor.withValues(alpha: 0.06),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: (customer.balanceAsDouble < 0)
+                        ? Colors.red.shade200
+                        : AppTheme.primaryColor.withValues(alpha: 0.15),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.account_balance_wallet_outlined,
+                      size: 18,
+                      color: (customer.balanceAsDouble < 0)
+                          ? Colors.red.shade700
+                          : AppTheme.primaryColor,
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      '${'balance_id'.tr()}: ',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.grey.shade700,
+                      ),
+                    ),
+                    Expanded(
+                      child: Text(
+                        NumberFormatters.currency(customer.balanceAsDouble),
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.bold,
+                          color: (customer.balanceAsDouble < 0)
+                              ? Colors.red.shade700
+                              : AppTheme.secondaryColor,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              // Send Catalog: Email / WhatsApp / SMS (solo si catalog_emails)
+              if (customer.canSendCatalogActions) ...[
+                const SizedBox(height: 12),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'sendcatalog'.tr(),
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.grey.shade700,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _buildActionButton(
+                        label: 'email'.tr(),
+                        icon: Icons.email_outlined,
+                        color: Colors.blue.shade700,
+                        onTap: () => _onEmailCustomer(customer),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: _buildActionButton(
+                        label: 'whatsapp'.tr(),
+                        icon: Icons.chat,
+                        color: const Color(0xFF25D366),
+                        onTap: () =>
+                            _onWhatsAppCustomer(customer, country),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: _buildActionButton(
+                        label: 'sms'.tr(),
+                        icon: Icons.sms_outlined,
+                        color: Colors.deepOrange.shade700,
+                        onTap: () => _onSmsCustomer(customer, country),
                       ),
                     ),
                   ],
@@ -792,242 +659,35 @@ class _CustomersTabState extends State<CustomersTab> {
     );
   }
 
-  void _showCustomerDetails(Customers customer) async {
-    // Renovar token antes de abrir el formulario
-    await Apis.instance.ensureFreshToken();
-    
-    if (!mounted) return;
-    
-    // Verificar si tiene dirección
-    String? fullAddress;
-    if (customer.hasCommercialAddress || customer.fullCommercialAddress.isNotEmpty) {
-      fullAddress = customer.fullCommercialAddress;
-    } else if (customer.hasDispatchAddress || customer.fullDispatchAddress.isNotEmpty) {
-      fullAddress = customer.fullDispatchAddress;
-    }
-    
-    // Si hay dirección, geocodificar para obtener coordenadas
-    LatLng? location;
-    if (fullAddress != null && fullAddress.isNotEmpty) {
-      // Mostrar diálogo de carga
-      showDialog(
-        context: context,
-        barrierDismissible: false,
-        builder: (context) => Center(
-          child: Card(
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const CircularProgressIndicator(),
-                  const SizedBox(height: 16),
-                  Text('obtaining_location'.tr()),
-                ],
-              ),
-            ),
-          ),
-        ),
-      );
-      
-      // Geocodificar en segundo plano
-      location = await _geocodeAddress(fullAddress);
-      
-      if (!mounted) return;
-      Navigator.of(context).pop(); // Cerrar diálogo de carga
-    }
-    
-    if (!mounted) return;
-    _showCustomerDetailsDialog(customer, fullAddress, location);
-  }
-  
-  void _showCustomerDetailsDialog(Customers customer, String? fullAddress, LatLng? location) {
-    if (!mounted) return;
-    
-    // Buscar el país del cliente para formatear teléfonos
-    final country = _findCountryByName(customer.commercialCountry);
-    
-    showDialog(
-      context: context,
-      builder: (context) => Dialog(
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-        ),
-        child: Container(
-          constraints: const BoxConstraints(maxWidth: 500, maxHeight: 700),
+  Widget _buildActionButton({
+    required String label,
+    required IconData icon,
+    required Color color,
+    required VoidCallback onTap,
+  }) {
+    return Material(
+      color: color.withValues(alpha: 0.1),
+      borderRadius: BorderRadius.circular(8),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              // Header con título y botón cerrar
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: AppTheme.primaryColor.withOpacity(0.1),
-                  borderRadius: const BorderRadius.only(
-                    topLeft: Radius.circular(16),
-                    topRight: Radius.circular(16),
-                  ),
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        customer.displayName,
-                        style: const TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.close),
-                      onPressed: () => Navigator.of(context).pop(),
-                    ),
-                  ],
-                ),
-              ),
-              // Contenido con scroll
-              Expanded(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (customer.businessName != null) ...[
-                        _buildDetailRow('business_name'.tr(), customer.businessName!),
-                        const SizedBox(height: 12),
-                      ],
-                      _buildDetailRow('email'.tr(), customer.displayEmail),
-                      // Mostrar teléfono solo si el formateo no está vacío
-                      Builder(
-                        builder: (context) {
-                          final formattedPhone = _getFormattedPhone(customer.phone, country);
-                          if (formattedPhone.isEmpty) {
-                            return const SizedBox.shrink();
-                          }
-                          return Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const SizedBox(height: 12),
-                              _buildDetailRow('phone'.tr(), formattedPhone),
-                            ],
-                          );
-                        },
-                      ),
-                      // Mostrar celular solo si tiene valor y el formateo no está vacío
-                      if (customer.cellPhone != null && customer.cellPhone!.isNotEmpty) ...[
-                        Builder(
-                          builder: (context) {
-                            final formattedCellPhone = _getFormattedPhone(customer.cellPhone, country);
-                            if (formattedCellPhone.isEmpty) {
-                              return const SizedBox.shrink();
-                            }
-                            return Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const SizedBox(height: 12),
-                                _buildDetailRow('cell_phone'.tr(), formattedCellPhone),
-                              ],
-                            );
-                          },
-                        ),
-                      ],
-                      const SizedBox(height: 12),
-                      if (customer.taxId != null) ...[
-                        _buildDetailRow('text_id'.tr(), customer.taxId!),
-                        const SizedBox(height: 12),
-                      ],
-                      if (customer.hasCommercialAddress) ...[
-                        _buildDetailRow(
-                            'commercial_address'.tr(), customer.commercialAddress!),
-                        const SizedBox(height: 12),
-                      ],
-                      if (customer.commercialLocationDisplay.isNotEmpty) ...[
-                        _buildDetailRow(
-                            'location'.tr(), customer.commercialLocationDisplay),
-                        const SizedBox(height: 12),
-                      ],
-                      if (customer.hasDispatchAddress) ...[
-                        _buildDetailRow(
-                            'dispatch_address'.tr(), customer.dispatchAddress!),
-                        const SizedBox(height: 12),
-                      ],
-                      if (customer.fullDispatchAddress.isNotEmpty) ...[
-                        _buildDetailRow(
-                            'dispatch_location'.tr(), customer.fullDispatchAddress),
-                        const SizedBox(height: 12),
-                      ],
-                      if (customer.hasDiscount) ...[
-                        _buildDetailRow('discount'.tr(),
-                            '${customer.discountPercentage.toStringAsFixed(1)}%'),
-                        const SizedBox(height: 12),
-                      ],
-                      if (customer.hasBalance) ...[
-                        _buildDetailRow('balance_id'.tr(),
-                            '\$${customer.balanceAsDouble.toStringAsFixed(2)}'),
-                        const SizedBox(height: 12),
-                      ],
-                      if (customer.hasSales) ...[
-                        _buildDetailRow(
-                            'sales'.tr(), '\$${customer.salesAsDouble.toStringAsFixed(2)}'),
-                        const SizedBox(height: 12),
-                      ],
-                      _buildDetailRow('status'.tr(), customer.statusDisplay),
-                      if (customer.notes != null) ...[
-                        const SizedBox(height: 12),
-                        _buildDetailRow('notes'.tr(), customer.notes!),
-                      ],
-                      // Mapa si hay dirección y coordenadas
-                      if (fullAddress != null && fullAddress.isNotEmpty) ...[
-                        const SizedBox(height: 16),
-                        const Divider(),
-                        const SizedBox(height: 16),
-                        Text(
-                          'location_on_map'.tr(),
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.grey.shade700,
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        Container(
-                          height: 300,
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: Colors.grey.shade300),
-                            color: Colors.white,
-                          ),
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(12),
-                            child: location != null
-                                ? _buildMap(location, customer.displayName)
-                                : _buildMapError(fullAddress),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-              // Botones de acción
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: Colors.grey.shade50,
-                  borderRadius: const BorderRadius.only(
-                    bottomLeft: Radius.circular(16),
-                    bottomRight: Radius.circular(16),
-                  ),
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    TextButton(
-                      onPressed: () => Navigator.of(context).pop(),
-                      child: Text('close'.tr()),
-                    ),
-                  ],
+              Icon(icon, size: 18, color: color),
+              const SizedBox(height: 4),
+              Text(
+                label,
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w600,
+                  color: color,
+                  height: 1.1,
                 ),
               ),
             ],
@@ -1036,279 +696,618 @@ class _CustomersTabState extends State<CustomersTab> {
       ),
     );
   }
-  
-  /// Geocodifica una dirección usando servicios gratuitos
-  Future<LatLng?> _geocodeAddress(String address) async {
-    if (address.isEmpty) return null;
-    
-    final cleanAddress = address.trim();
-    
-    // Intentar con OpenStreetMap Nominatim
-    LatLng? location = await _geocodeWithNominatim(cleanAddress);
-    if (location != null) return location;
-    
-    // Si falla, intentar con Photon
-    location = await _geocodeWithPhoton(cleanAddress);
-    if (location != null) return location;
-    
-    return null;
-  }
-  
-  /// Geocodifica usando OpenStreetMap Nominatim
-  Future<LatLng?> _geocodeWithNominatim(String address) async {
-    try {
-      final encodedAddress = Uri.encodeComponent(address);
-      final url = Uri.parse(
-        'https://nominatim.openstreetmap.org/search?q=$encodedAddress&format=json&limit=1&addressdetails=1',
-      );
-      
-      final response = await http.get(
-        url,
-        headers: {
-          'User-Agent': 'FullVendorSalesman/1.0.3',
-          'Accept': 'application/json',
-        },
-      ).timeout(
-        const Duration(seconds: 8),
-        onTimeout: () {
-          throw TimeoutException('Timeout en Nominatim');
-        },
-      );
-      
-      if (response.statusCode == 200) {
-        final List<dynamic> data = json.decode(response.body);
-        if (data.isNotEmpty && data[0] is Map) {
-          final result = data[0] as Map<String, dynamic>;
-          final latStr = result['lat']?.toString();
-          final lonStr = result['lon']?.toString();
-          
-          if (latStr != null && lonStr != null) {
-            final lat = double.tryParse(latStr);
-            final lon = double.tryParse(lonStr);
-            
-            if (lat != null && lon != null && 
-                lat >= -90 && lat <= 90 && 
-                lon >= -180 && lon <= 180) {
-              return LatLng(lat, lon);
-            }
-          }
-        }
-      }
-    } catch (e) {
-      print('Error en Nominatim: $e');
-    }
-    return null;
-  }
-  
-  /// Geocodifica usando Photon
-  Future<LatLng?> _geocodeWithPhoton(String address) async {
-    try {
-      final encodedAddress = Uri.encodeComponent(address);
-      final url = Uri.parse(
-        'https://photon.komoot.io/api/?q=$encodedAddress&limit=1',
-      );
-      
-      final response = await http.get(
-        url,
-        headers: {
-          'User-Agent': 'FullVendorSalesman/1.0.3',
-          'Accept': 'application/json',
-        },
-      ).timeout(
-        const Duration(seconds: 8),
-        onTimeout: () {
-          throw TimeoutException('Timeout en Photon');
-        },
-      );
-      
-      if (response.statusCode == 200) {
-        final Map<String, dynamic> data = json.decode(response.body);
-        final features = data['features'] as List<dynamic>?;
-        
-        if (features != null && features.isNotEmpty) {
-          final feature = features[0] as Map<String, dynamic>;
-          final geometry = feature['geometry'] as Map<String, dynamic>?;
-          
-          if (geometry != null) {
-            final coordinates = geometry['coordinates'] as List<dynamic>?;
-            if (coordinates != null && coordinates.length >= 2) {
-              final lon = (coordinates[0] as num?)?.toDouble();
-              final lat = (coordinates[1] as num?)?.toDouble();
-              
-              if (lat != null && lon != null && 
-                  lat >= -90 && lat <= 90 && 
-                  lon >= -180 && lon <= 180) {
-                return LatLng(lat, lon);
-              }
-            }
-          }
-        }
-      }
-    } catch (e) {
-      print('Error en Photon: $e');
-    }
-    return null;
-  }
-  
-  /// Construye el widget del mapa usando flutter_map
-  Widget _buildMap(LatLng location, String customerName) {
-    return FlutterMap(
-      options: MapOptions(
-        initialCenter: location,
-        initialZoom: 15.0,
-        minZoom: 5.0,
-        maxZoom: 18.0,
-      ),
-      children: [
-        TileLayer(
-          urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-          userAgentPackageName: 'com.fullvendor.salesman',
-          maxZoom: 19,
-        ),
-        MarkerLayer(
-          markers: [
-            Marker(
-              point: location,
-              width: 80,
-              height: 80,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: AppTheme.primaryColor,
-                      shape: BoxShape.circle,
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withOpacity(0.3),
-                          blurRadius: 4,
-                          offset: const Offset(0, 2),
-                        ),
-                      ],
-                    ),
-                    child: const Icon(
-                      Icons.location_on,
-                      color: Colors.white,
-                      size: 24,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(12),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withOpacity(0.2),
-                          blurRadius: 4,
-                          offset: const Offset(0, 2),
-                        ),
-                      ],
-                    ),
-                    child: Text(
-                      customerName,
-                      style: const TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.black87,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ],
-              ),
-            ),
+
+  Future<void> _onSendCatalog(Customers customer) async {
+    final id = customer.customerId;
+    if (id == null || id <= 0) return;
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => AlertDialog(
+        content: Row(
+          children: [
+            const CircularProgressIndicator(),
+            const SizedBox(width: 16),
+            Expanded(child: Text('generating_catalog_link'.tr())),
           ],
         ),
-      ],
-    );
-  }
-  
-  /// Construye un widget de error cuando no se puede geocodificar
-  Widget _buildMapError(String address) {
-    return Container(
-      color: Colors.grey.shade100,
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(
-            Icons.location_off,
-            size: 48,
-            color: Colors.grey.shade600,
-          ),
-          const SizedBox(height: 16),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Text(
-              'could_not_get_location'.tr(),
-              style: TextStyle(
-                color: Colors.grey.shade700,
-                fontSize: 14,
-              ),
-              textAlign: TextAlign.center,
-            ),
-          ),
-          const SizedBox(height: 16),
-          ElevatedButton.icon(
-            onPressed: () => _openGoogleMaps(address),
-            icon: const Icon(Icons.map, size: 18),
-            label: Text('open_in_google_maps'.tr()),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppTheme.primaryColor,
-              foregroundColor: Colors.white,
-            ),
-          ),
-        ],
       ),
     );
-  }
-  
-  /// Abre Google Maps con la dirección
-  Future<void> _openGoogleMaps(String address) async {
+
+    CatalogLinkResult? result;
     try {
-      final encodedAddress = Uri.encodeComponent(address);
-      final googleMapsUrl = Uri.parse(
-        'https://www.google.com/maps/search/?api=1&query=$encodedAddress',
-      );
-      
-      if (await canLaunchUrl(googleMapsUrl)) {
-        await launchUrl(
-          googleMapsUrl,
-          mode: LaunchMode.externalApplication,
-        );
+      final online = await ConnectivityHelper.hasInternetConnection();
+      if (online) {
+        result = await Apis.instance.generateCatalogLink(customerId: id);
+      } else {
+        result = CatalogLinkResult.fail('no_internet_connection'.tr());
       }
     } catch (e) {
-      print('Error abriendo Google Maps: $e');
+      result = CatalogLinkResult.fail(e.toString());
+    }
+
+    if (!mounted) return;
+    Navigator.of(context, rootNavigator: true).pop();
+
+    if (result.success &&
+        result.link != null &&
+        result.link!.trim().isNotEmpty) {
+      await _showCatalogLinkSheet(customer, result);
+      return;
+    }
+
+    // Fallback: abrir email al cliente con asunto de catálogo
+    if (customer.hasEmail) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            result.error?.isNotEmpty == true
+                ? result.error!
+                : 'catalog_link_error'.tr(),
+          ),
+          backgroundColor: Colors.orange,
+        ),
+      );
+      final uri = Uri.parse(
+        'mailto:${customer.email}'
+        '?subject=${Uri.encodeComponent('sendcatalog'.tr())}'
+        '&body=${Uri.encodeComponent('${'sendcatalog'.tr()}\n\n${customer.displayName}')}',
+      );
+      await _launchExternal(uri);
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            result.error?.isNotEmpty == true
+                ? result.error!
+                : 'catalog_link_error'.tr(),
+          ),
+          backgroundColor: Colors.red,
+        ),
+      );
     }
   }
 
-  Widget _buildDetailRow(String label, String value) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SizedBox(
-          width: 100,
-          child: Text(
-            '$label:',
-            style: const TextStyle(
-              fontWeight: FontWeight.bold,
-              fontSize: 14,
+  Future<void> _showCatalogLinkSheet(
+    Customers customer,
+    CatalogLinkResult result,
+  ) async {
+    final link = result.link!.trim();
+    final country = _countryFor(customer);
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (ctx) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: Colors.grey.shade300,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  'catalog_link_ready'.tr(),
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                    color: AppTheme.secondaryColor,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  customer.displayName,
+                  style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
+                ),
+                const SizedBox(height: 14),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.grey.shade100,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: Colors.grey.shade200),
+                  ),
+                  child: SelectableText(
+                    link,
+                    style: const TextStyle(fontSize: 13),
+                  ),
+                ),
+                if (result.expirationDate != null &&
+                    result.expirationDate!.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    '${'expires'.tr()}: ${result.expirationDate}',
+                    style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                  ),
+                ],
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () async {
+                          await Clipboard.setData(ClipboardData(text: link));
+                          if (!ctx.mounted) return;
+                          Navigator.pop(ctx);
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text('link_copied'.tr()),
+                              backgroundColor: AppTheme.successColor,
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.copy),
+                        label: Text('copy'.tr()),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        onPressed: () async {
+                          Navigator.pop(ctx);
+                          await Share.share(
+                            link,
+                            subject: 'sendcatalog'.tr(),
+                          );
+                        },
+                        icon: const Icon(Icons.share),
+                        label: Text('share'.tr()),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppTheme.primaryColor,
+                          foregroundColor: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () async {
+                          Navigator.pop(ctx);
+                          await _launchExternal(Uri.parse(link));
+                        },
+                        icon: const Icon(Icons.open_in_browser),
+                        label: Text('open'.tr()),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () async {
+                          Navigator.pop(ctx);
+                          final raw = (customer.cellPhone?.isNotEmpty == true)
+                              ? customer.cellPhone!
+                              : (customer.phone ?? '');
+                          final digits =
+                              PhoneFormatter.digitsForDialing(raw, country);
+                          if (digits.isEmpty) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text('no_phone'.tr()),
+                                backgroundColor: Colors.orange,
+                              ),
+                            );
+                            return;
+                          }
+                          final msg = Uri.encodeComponent(
+                            '${'sendcatalog'.tr()}\n$link',
+                          );
+                          await _launchExternal(
+                            Uri.parse('https://wa.me/$digits?text=$msg'),
+                          );
+                        },
+                        icon: const Icon(Icons.chat),
+                        label: Text('whatsapp'.tr()),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFF25D366),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
+        );
+      },
+    );
+  }
+
+  Country_Model? _countryFor(Customers customer) {
+    return _findCountryByName(customer.commercialCountry);
+  }
+
+  Future<void> _onEmailCustomer(Customers customer) async {
+    if (!customer.hasEmail) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('no_email'.tr()),
+          backgroundColor: Colors.orange,
         ),
-        Expanded(
-          child: Text(
-            value,
-            style: const TextStyle(fontSize: 14),
+      );
+      return;
+    }
+
+    final customerId = customer.customerId;
+    if (customerId == null || customerId <= 0) return;
+
+    _showBusyDialog('sending_catalog_email'.tr());
+
+    try {
+      final online = await ConnectivityHelper.hasInternetConnection();
+      if (!online) {
+        if (!mounted) return;
+        _hideBusyDialog();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('no_internet_connection'.tr()),
+            backgroundColor: Colors.orange,
           ),
+        );
+        return;
+      }
+
+      final linkResult =
+          await Apis.instance.generateCatalogLink(customerId: customerId);
+      if (!linkResult.success ||
+          linkResult.link == null ||
+          linkResult.link!.trim().isEmpty) {
+        if (!mounted) return;
+        _hideBusyDialog();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              linkResult.error?.isNotEmpty == true
+                  ? linkResult.error!
+                  : 'catalog_link_error'.tr(),
+            ),
+            backgroundColor: Colors.red,
+          ),
+        );
+        return;
+      }
+
+      final html = CatalogMessageHelper.buildCatalogEmailHtml(
+        customerName: customer.displayName,
+        catalog: linkResult,
+      );
+
+      final sendResult = await TelecomApis.instance.sendEmailSimple(
+        to: [customer.email!.trim()],
+        subject: 'sendcatalog'.tr(),
+        body: html,
+        isHtml: true,
+      );
+
+      if (!mounted) return;
+      _hideBusyDialog();
+
+      if (sendResult.success) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('catalog_email_sent'.tr()),
+            backgroundColor: AppTheme.successColor,
+          ),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              sendResult.error?.isNotEmpty == true
+                  ? sendResult.error!
+                  : 'catalog_email_error'.tr(),
+            ),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      _hideBusyDialog();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('${'catalog_email_error'.tr()}: $e'),
+          backgroundColor: Colors.red,
         ),
-      ],
+      );
+    }
+  }
+
+  Future<void> _onWhatsAppCustomer(
+    Customers customer,
+    Country_Model? country,
+  ) async {
+    final raw = (customer.cellPhone?.isNotEmpty == true)
+        ? customer.cellPhone!
+        : (customer.phone ?? '');
+    final digits = PhoneFormatter.digitsForDialing(raw, country);
+    if (digits.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('no_phone'.tr()),
+          backgroundColor: Colors.orange,
+        ),
+      );
+      return;
+    }
+
+    final customerId = customer.customerId;
+    if (customerId == null || customerId <= 0) return;
+
+    _showBusyDialog('checking_whatsapp'.tr());
+
+    try {
+      final online = await ConnectivityHelper.hasInternetConnection();
+      if (!online) {
+        if (!mounted) return;
+        _hideBusyDialog();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('no_internet_connection'.tr()),
+            backgroundColor: Colors.orange,
+          ),
+        );
+        return;
+      }
+
+      final registered =
+          await TelecomApis.instance.isWhatsAppRegistered(digits);
+      if (!registered) {
+        if (!mounted) return;
+        _hideBusyDialog();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('whatsapp_number_not_registered'.tr()),
+            backgroundColor: Colors.orange,
+            duration: const Duration(seconds: 4),
+          ),
+        );
+        return;
+      }
+
+      if (!mounted) return;
+      // Actualizar texto del loading
+      _hideBusyDialog();
+      _showBusyDialog('generating_catalog_link'.tr());
+
+      final linkResult =
+          await Apis.instance.generateCatalogLink(customerId: customerId);
+      if (!linkResult.success ||
+          linkResult.link == null ||
+          linkResult.link!.trim().isEmpty) {
+        if (!mounted) return;
+        _hideBusyDialog();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              linkResult.error?.isNotEmpty == true
+                  ? linkResult.error!
+                  : 'catalog_link_error'.tr(),
+            ),
+            backgroundColor: Colors.red,
+          ),
+        );
+        return;
+      }
+
+      final message = CatalogMessageHelper.buildCatalogWhatsAppText(
+        customerName: customer.displayName,
+        catalog: linkResult,
+      );
+
+      final sendResult = await TelecomApis.instance.whatsAppSendSimple(
+        to: digits,
+        message: message,
+      );
+
+      if (!mounted) return;
+      _hideBusyDialog();
+
+      if (sendResult.success) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('catalog_whatsapp_sent'.tr()),
+            backgroundColor: AppTheme.successColor,
+          ),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              sendResult.error?.isNotEmpty == true
+                  ? sendResult.error!
+                  : 'catalog_whatsapp_error'.tr(),
+            ),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      _hideBusyDialog();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('${'catalog_whatsapp_error'.tr()}: $e'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }
+
+  Future<void> _onSmsCustomer(
+    Customers customer,
+    Country_Model? country,
+  ) async {
+    final raw = (customer.cellPhone?.isNotEmpty == true)
+        ? customer.cellPhone!
+        : (customer.phone ?? '');
+    final digits = PhoneFormatter.digitsForDialing(raw, country);
+    if (digits.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('no_phone'.tr()),
+          backgroundColor: Colors.orange,
+        ),
+      );
+      return;
+    }
+
+    final customerId = customer.customerId;
+    if (customerId == null || customerId <= 0) return;
+
+    _showBusyDialog('sending_catalog_sms'.tr());
+
+    try {
+      final online = await ConnectivityHelper.hasInternetConnection();
+      if (!online) {
+        if (!mounted) return;
+        _hideBusyDialog();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('no_internet_connection'.tr()),
+            backgroundColor: Colors.orange,
+          ),
+        );
+        return;
+      }
+
+      final linkResult =
+          await Apis.instance.generateCatalogLink(customerId: customerId);
+      if (!linkResult.success ||
+          linkResult.link == null ||
+          linkResult.link!.trim().isEmpty) {
+        if (!mounted) return;
+        _hideBusyDialog();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              linkResult.error?.isNotEmpty == true
+                  ? linkResult.error!
+                  : 'catalog_link_error'.tr(),
+            ),
+            backgroundColor: Colors.red,
+          ),
+        );
+        return;
+      }
+
+      final message = CatalogMessageHelper.buildCatalogWhatsAppText(
+        customerName: customer.displayName,
+        catalog: linkResult,
+      );
+
+      final sendResult = await TelecomApis.instance.sendSmsSimple(
+        to: digits,
+        message: message,
+      );
+
+      if (!mounted) return;
+      _hideBusyDialog();
+
+      if (sendResult.success) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('catalog_sms_sent'.tr()),
+            backgroundColor: AppTheme.successColor,
+          ),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              sendResult.error?.isNotEmpty == true
+                  ? sendResult.error!
+                  : 'catalog_sms_error'.tr(),
+            ),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      _hideBusyDialog();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('${'catalog_sms_error'.tr()}: $e'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }
+
+  void _showBusyDialog(String message) {
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => AlertDialog(
+        content: Row(
+          children: [
+            const CircularProgressIndicator(),
+            const SizedBox(width: 16),
+            Expanded(child: Text(message)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _hideBusyDialog() {
+    if (!mounted) return;
+    final nav = Navigator.of(context, rootNavigator: true);
+    if (nav.canPop()) nav.pop();
+  }
+
+  Future<void> _launchExternal(Uri uri) async {
+    try {
+      final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!ok && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('something_went_wrong'.tr()),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('something_went_wrong'.tr()),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }
+
+  Future<void> _showCustomerDetails(Customers customer) async {
+    await Apis.instance.ensureFreshToken();
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => CustomerDetailsScreen(
+          customer: customer,
+          countries: _countries,
+        ),
+      ),
     );
   }
 

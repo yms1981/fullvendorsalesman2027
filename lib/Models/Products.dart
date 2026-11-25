@@ -118,6 +118,46 @@ class Products {
     return null;
   }
 
+  /// status API: 0/1 o "enabled"/"disabled"/"active"...
+  static int? _parseProductStatus(dynamic value) {
+    if (value == null) return null;
+    if (value is bool) return value ? 1 : 0;
+    if (value is int) return value;
+    if (value is double) return value.toInt();
+    final s = value.toString().trim().toLowerCase();
+    if (s.isEmpty) return null;
+    final n = int.tryParse(s);
+    if (n != null) return n;
+    const active = {
+      'active',
+      'enabled',
+      'enable',
+      'true',
+      'yes',
+      'on',
+    };
+    const inactive = {
+      'inactive',
+      'disabled',
+      'disable',
+      'false',
+      'no',
+      'off',
+    };
+    if (active.contains(s)) return 1;
+    if (inactive.contains(s)) return 0;
+    return null;
+  }
+
+  /// Helper para parsear fechas sin tumbar el fromJson con strings vacíos.
+  static DateTime? _parseDateTime(dynamic value) {
+    if (value == null) return null;
+    if (value is DateTime) return value;
+    final s = value.toString().trim();
+    if (s.isEmpty || s == 'null' || s == '0') return null;
+    return DateTime.tryParse(s);
+  }
+
   /// Constructor factory para crear una instancia desde JSON
   factory Products.fromJson(Map<String, dynamic> json) {
     return Products(
@@ -127,7 +167,12 @@ class Products {
       companyId: _parseIntFromDynamic(json['company_id']),
       warehouseUserId: _parseIntFromDynamic(json['warehouse_user_id']),
       sku: _parseString(json['sku']),
-      name: _parseString(json['name']),
+      name: _parseString(
+            json['name'] ??
+                json['product_name'] ??
+                json['Name'] ??
+                json['title'] ??
+                json['product_title']),
       salePrice: _parseString(json['sale_price']),
       categoryId: _parseString(json['category_id']),
       barcode: _parseString(json['barcode']),
@@ -143,16 +188,23 @@ class Products {
       purchasePrice: _parseDoubleFromDynamic(json['purchase_price']),
       locations: _parseString(json['locations']),
       createdBy: _parseString(json['created_by']),
-      createdOn: json['created_on'] != null
-          ? DateTime.parse(json['created_on'] as String)
-          : null,
-      modifiedOn: json['modified_on'] != null
-          ? DateTime.parse(json['modified_on'] as String)
-          : null,
-      status: _parseIntFromDynamic(json['status']),
-      img: _parseString(json['Img']),
-      imgURL: _parseString(json['imgURL']),
-      simgURL: _parseString(json['simgURL']),
+      createdOn: _parseDateTime(json['created_on']),
+      modifiedOn: _parseDateTime(json['modified_on']),
+      status: _parseProductStatus(json['status']),
+      // En BD real la foto vive en default_image_id / product_images; Img suele ir vacío.
+      img: _parseString(
+        json['Img'] ??
+            json['img'] ??
+            json['default_image_id'] ??
+            json['defaultImageId'],
+      ),
+      imgURL: _parseString(
+        json['imgURL'] ??
+            json['img_url'] ??
+            json['default_image_id'] ??
+            json['defaultImageId'],
+      ),
+      simgURL: _parseString(json['simgURL'] ?? json['simg_url']),
       idKor: _parseString(json['id_kor']),
       catId: _parseIntFromDynamic(json['cat_id']),
       catsId: _parseString(json['cats_id']),
@@ -164,12 +216,8 @@ class Products {
       semAmarilloHasta: _parseString(json['sem_amarillo_hasta']),
       semVerdeDesde: _parseString(json['sem_verde_desde']),
       semVerdeHasta: _parseString(json['sem_verde_hasta']),
-      updatedAt: json['updated_at'] != null
-          ? DateTime.parse(json['updated_at'] as String)
-          : null,
-      deletedAt: json['deleted_at'] != null
-          ? DateTime.parse(json['deleted_at'] as String)
-          : null,
+      updatedAt: _parseDateTime(json['updated_at']),
+      deletedAt: _parseDateTime(json['deleted_at']),
     );
   }
 
@@ -266,10 +314,10 @@ class Products {
   }) {
     return Products(
       proId: proId ?? this.proId,
-      productId: productId as int?,
-      languageId: languageId as int?,
-      companyId: companyId as int?,
-      warehouseUserId: warehouseUserId as int?,
+      productId: productId,
+      languageId: languageId,
+      companyId: companyId,
+      warehouseUserId: warehouseUserId,
       sku: sku ?? this.sku,
       name: name ?? this.name,
       salePrice: salePrice ?? this.salePrice,
@@ -293,7 +341,7 @@ class Products {
       img: img ?? this.img,
       imgURL: imgURL ?? this.imgURL,
       simgURL: simgURL ?? this.simgURL,
-      idKor: idKor as String?,
+      idKor: idKor,
       catId: catId ?? this.catId,
       catsId: catsId ?? this.catsId,
       sellWithInventory: sellWithInventory ?? this.sellWithInventory,
@@ -419,8 +467,8 @@ class Products {
     ]);
   }
 
-  /// Getters de utilidad
-  bool get isActive => status == 'active';
+  /// Getters de utilidad (status 0 = inactivo; null/1 = activo)
+  bool get isActive => status == null || status != 0;
   bool get isDeleted => deletedAt != null;
   bool get hasImage => imgURL != null && imgURL!.isNotEmpty;
   bool get hasBarcode => barcode != null && barcode!.isNotEmpty;

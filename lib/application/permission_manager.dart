@@ -1,14 +1,27 @@
-import 'dart:io';
 import 'package:device_info_plus/device_info_plus.dart';
+import 'package:flutter/foundation.dart';
 import 'package:permission_handler/permission_handler.dart' as permission_handler;
 import 'package:easy_localization/easy_localization.dart';
 
+import '../utils/platform_info.dart';
+
 class PermissionManager {
+  /// Permisos imprescindibles para usar la app (pedido / GPS / notificaciones).
+  /// Fotos/vídeos/audio NO bloquean el onboarding: la galería se pide al usar chat.
+  static List<permission_handler.Permission> _corePermissions() {
+    return [
+      permission_handler.Permission.notification,
+      permission_handler.Permission.camera,
+      permission_handler.Permission.location,
+    ];
+  }
+
   /// Solicita todos los permisos necesarios para la aplicación
   static Future<Map<permission_handler.Permission, permission_handler.PermissionStatus>> requestAllPermissions() async {
-    if (Platform.isIOS) {
+    if (kIsWeb) return {};
+    if (isIOSPlatform) {
       return await _requestIOSPermissions();
-    } else if (Platform.isAndroid) {
+    } else if (isAndroidPlatform) {
       return await _requestAndroidPermissions();
     }
     return {};
@@ -16,114 +29,86 @@ class PermissionManager {
 
   /// Verifica el estado de todos los permisos
   static Future<Map<permission_handler.Permission, permission_handler.PermissionStatus>> checkAllPermissions() async {
-    if (Platform.isIOS) {
+    if (kIsWeb) return {};
+    if (isIOSPlatform) {
       return await _checkIOSPermissions();
-    } else if (Platform.isAndroid) {
+    } else if (isAndroidPlatform) {
       return await _checkAndroidPermissions();
     }
     return {};
   }
 
-  /// Verifica si todos los permisos están otorgados
+  /// Verifica si los permisos core están otorgados (media opcional).
   static Future<bool> areAllPermissionsGranted() async {
     final statuses = await checkAllPermissions();
-    return statuses.values.every((status) => status.isGranted);
+    return statuses.entries.every((e) => _isUsable(e.key, e.value));
+  }
+
+  static bool _isUsable(
+    permission_handler.Permission permission,
+    permission_handler.PermissionStatus status,
+  ) {
+    if (status.isGranted) return true;
+    // Acceso parcial a galería (Android 14+ / iOS limited)
+    if (status.isLimited &&
+        (permission == permission_handler.Permission.photos ||
+            permission == permission_handler.Permission.videos)) {
+      return true;
+    }
+    return false;
   }
 
   static Future<Map<permission_handler.Permission, permission_handler.PermissionStatus>> _requestIOSPermissions() async {
-    final permissions = [
-      permission_handler.Permission.notification,
-      permission_handler.Permission.camera,
-      permission_handler.Permission.microphone,
-      permission_handler.Permission.location,
-      permission_handler.Permission.photos,
-    ];
-    
+    final permissions = _corePermissions();
     final statuses = await permissions.request();
     _handlePermissionStatuses(statuses);
     return statuses;
   }
 
   static Future<Map<permission_handler.Permission, permission_handler.PermissionStatus>> _requestAndroidPermissions() async {
-    final deviceInfo = DeviceInfoPlugin();
-    final androidInfo = await deviceInfo.androidInfo;
-    final sdkInt = androidInfo.version.sdkInt;
-    
-    final permissions = <permission_handler.Permission>[
-      permission_handler.Permission.notification,
-      permission_handler.Permission.camera,
-      permission_handler.Permission.microphone,
-      permission_handler.Permission.location,
-    ];
-    
-    // Para Android 13+ (API 33+), usar permisos de medios granulares
-    if (sdkInt >= 33) {
-      permissions.addAll([
-        permission_handler.Permission.photos,
-        permission_handler.Permission.videos,
-        permission_handler.Permission.audio,
-      ]);
-    } else {
-      // Para versiones anteriores, usar storage
-      permissions.add(permission_handler.Permission.storage);
-    }
-    
+    final permissions = _corePermissions();
     final statuses = await permissions.request();
     _handlePermissionStatuses(statuses);
     return statuses;
   }
 
   static Future<Map<permission_handler.Permission, permission_handler.PermissionStatus>> _checkIOSPermissions() async {
-    final permissions = [
-      permission_handler.Permission.notification,
-      permission_handler.Permission.camera,
-      permission_handler.Permission.microphone,
-      permission_handler.Permission.location,
-      permission_handler.Permission.photos,
-    ];
-    
+    final permissions = _corePermissions();
     final statuses = <permission_handler.Permission, permission_handler.PermissionStatus>{};
     for (var permission in permissions) {
       statuses[permission] = await permission.status;
     }
-    
-    // El permiso de internet siempre está otorgado (es un permiso normal)
-    // No se puede verificar con permission_handler, pero lo agregamos como otorgado
     return statuses;
   }
 
   static Future<Map<permission_handler.Permission, permission_handler.PermissionStatus>> _checkAndroidPermissions() async {
-    final deviceInfo = DeviceInfoPlugin();
-    final androidInfo = await deviceInfo.androidInfo;
-    final sdkInt = androidInfo.version.sdkInt;
-    
-    final permissions = <permission_handler.Permission>[
-      permission_handler.Permission.notification,
-      permission_handler.Permission.camera,
-      permission_handler.Permission.microphone,
-      permission_handler.Permission.location,
-    ];
-    
-    // Para Android 13+ (API 33+), usar permisos de medios granulares
-    if (sdkInt >= 33) {
-      permissions.addAll([
-        permission_handler.Permission.photos,
-        permission_handler.Permission.videos,
-        permission_handler.Permission.audio,
-      ]);
-    } else {
-      // Para versiones anteriores, usar storage
-      permissions.add(permission_handler.Permission.storage);
-    }
-    
+    final permissions = _corePermissions();
     final statuses = <permission_handler.Permission, permission_handler.PermissionStatus>{};
     for (var permission in permissions) {
       statuses[permission] = await permission.status;
     }
-    
-    // El permiso de internet siempre está otorgado (es un permiso normal que se otorga automáticamente)
-    // No se puede verificar con permission_handler, pero lo agregamos como otorgado
     return statuses;
+  }
+
+  /// Pide acceso a fotos solo cuando hace falta (p. ej. adjuntar en chat).
+  /// En Android 13+ el Photo Picker del sistema suele bastar; si falla, pedir aquí.
+  static Future<bool> ensurePhotosAccess() async {
+    if (kIsWeb) return true;
+    if (isIOSPlatform) {
+      final status = await permission_handler.Permission.photos.request();
+      return status.isGranted || status.isLimited;
+    }
+    if (!isAndroidPlatform) return true;
+
+    final deviceInfo = DeviceInfoPlugin();
+    final sdkInt = (await deviceInfo.androidInfo).version.sdkInt;
+    if (sdkInt < 33) {
+      final status = await permission_handler.Permission.storage.request();
+      return status.isGranted;
+    }
+
+    final status = await permission_handler.Permission.photos.request();
+    return status.isGranted || status.isLimited;
   }
 
   static void _handlePermissionStatuses(

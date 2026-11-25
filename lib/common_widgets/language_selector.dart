@@ -59,10 +59,11 @@ class _LanguageSelectorState extends State<LanguageSelector> {
     final currentLocale = context.locale;
 
     return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppTheme.primaryColor.withOpacity(0.3)),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFFD1D5DB)),
       ),
       child: DropdownButtonHideUnderline(
         child: DropdownButton<LanguageOption>(
@@ -72,43 +73,42 @@ class _LanguageSelectorState extends State<LanguageSelector> {
           ),
           isExpanded: true,
           icon: const Icon(
-            Icons.keyboard_arrow_down,
-            color: AppTheme.primaryColor,
+            Icons.keyboard_arrow_down_rounded,
+            color: Color(0xFFC62828),
           ),
           style: const TextStyle(
             color: AppTheme.secondaryColor,
-            fontSize: 16,
+            fontSize: 15,
             fontWeight: FontWeight.w500,
           ),
           items: _languages.map((LanguageOption language) {
             return DropdownMenuItem<LanguageOption>(
               value: language,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 24,
-                      height: 18,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(4),
-                        image: DecorationImage(
-                          image: AssetImage(language.flag),
-                          fit: BoxFit.cover,
-                        ),
+              child: Row(
+                children: [
+                  const Icon(Icons.public, color: Color(0xFF6B7280), size: 20),
+                  const SizedBox(width: 10),
+                  Container(
+                    width: 24,
+                    height: 18,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(3),
+                      image: DecorationImage(
+                        image: AssetImage(language.flag),
+                        fit: BoxFit.cover,
                       ),
                     ),
-                    const SizedBox(width: 12),
-                    Text(
-                      language.name.isNotEmpty ? language.name : 'Unknown',
-                      style: const TextStyle(
-                        color: AppTheme.secondaryColor,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w500,
-                      ),
+                  ),
+                  const SizedBox(width: 10),
+                  Text(
+                    language.name.isNotEmpty ? language.name : 'Unknown',
+                    style: const TextStyle(
+                      color: AppTheme.secondaryColor,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w500,
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             );
           }).toList(),

@@ -411,6 +411,14 @@ class Customers {
   bool get hasEmail => email != null && email!.isNotEmpty;
   bool get hasPhone => phone != null && phone!.isNotEmpty;
   bool get hasCellPhone => cellPhone != null && cellPhone!.isNotEmpty;
+  /// Teléfono útil para WhatsApp / contacto (phone o cell).
+  bool get hasAnyPhone => hasPhone || hasCellPhone;
+  /// Cliente marcado para recibir catálogos (`catalog_emails`).
+  bool get allowsCatalogSend =>
+      catalogEmails != null && catalogEmails! > 0;
+
+  /// Acciones Send Catalog (Email / WhatsApp / SMS) solo si está marcado.
+  bool get canSendCatalogActions => allowsCatalogSend;
   bool get hasBusinessName => businessName != null && businessName!.isNotEmpty;
   bool get hasTaxId => taxId != null && taxId!.isNotEmpty;
   bool get hasCommercialAddress =>
@@ -426,6 +434,16 @@ class Customers {
 
   /// Obtiene el nombre del negocio o el nombre personal
   String get businessDisplayName => businessName ?? name ?? 'Sin nombre';
+
+  /// Compañía para título de orden (AppBar productos); sin fallback "Sin nombre".
+  String get companyTitleName {
+    final b = (businessName ?? '').trim();
+    if (b.isNotEmpty) return b;
+    return (name ?? '').trim();
+  }
+
+  /// Nombre de contacto (persona).
+  String get contactTitleName => (name ?? '').trim();
 
   /// Obtiene el email del cliente o un valor por defecto
   String get displayEmail => email ?? 'Sin email';
@@ -456,33 +474,180 @@ class Customers {
 
   /// Obtiene la dirección comercial completa
   String get fullCommercialAddress {
-    final parts = <String>[];
-    if (commercialAddress != null) parts.add(commercialAddress!);
-    if (commercialCity != null) parts.add(commercialCity!);
-    if (commercialState != null) parts.add(commercialState!);
-    if (commercialZipCode != null) parts.add(commercialZipCode!);
-    if (commercialCountry != null) parts.add(commercialCountry!);
+    final parts = <String>[
+      if (commercialAddress?.trim().isNotEmpty == true)
+        commercialAddress!.trim(),
+      if (commercialCity?.trim().isNotEmpty == true) commercialCity!.trim(),
+      if (commercialState?.trim().isNotEmpty == true) commercialState!.trim(),
+      if (commercialZipCode?.trim().isNotEmpty == true)
+        commercialZipCode!.trim(),
+      if (commercialCountry?.trim().isNotEmpty == true)
+        commercialCountry!.trim(),
+    ];
     return parts.join(', ');
   }
 
   /// Obtiene la dirección de despacho completa
   String get fullDispatchAddress {
-    final parts = <String>[];
-    if (dispatchAddress != null) parts.add(dispatchAddress!);
-    if (dispatchCity != null) parts.add(dispatchCity!);
-    if (dispatchState != null) parts.add(dispatchState!);
-    if (dispatchZipCode != null) parts.add(dispatchZipCode!);
-    if (dispatchCountry != null) parts.add(dispatchCountry!);
+    final parts = <String>[
+      if (dispatchAddress?.trim().isNotEmpty == true) dispatchAddress!.trim(),
+      if (dispatchCity?.trim().isNotEmpty == true) dispatchCity!.trim(),
+      if (dispatchState?.trim().isNotEmpty == true) dispatchState!.trim(),
+      if (dispatchZipCode?.trim().isNotEmpty == true) dispatchZipCode!.trim(),
+      if (dispatchCountry?.trim().isNotEmpty == true) dispatchCountry!.trim(),
+    ];
     return parts.join(', ');
   }
 
   /// Obtiene la ubicación comercial como string
   String get commercialLocationDisplay {
-    final parts = <String>[];
-    if (commercialCity != null) parts.add(commercialCity!);
-    if (commercialState != null) parts.add(commercialState!);
-    if (commercialCountry != null) parts.add(commercialCountry!);
+    final parts = <String>[
+      if (commercialCity?.trim().isNotEmpty == true) commercialCity!.trim(),
+      if (commercialState?.trim().isNotEmpty == true) commercialState!.trim(),
+      if (commercialCountry?.trim().isNotEmpty == true)
+        commercialCountry!.trim(),
+    ];
     return parts.join(', ');
+  }
+
+  /// Dirección para cards: calle + ciudad/estado/ZIP/país sin duplicar.
+  String get cardAddressDisplay {
+    final street = (commercialAddress ?? '').trim();
+    final delivery = (commercialDeliveryAddress ?? '').trim();
+    final city = (commercialCity ?? '').trim();
+    final state = (commercialState ?? '').trim();
+    final zone = (commercialZone ?? '').trim();
+    final zip = (commercialZipCode ?? '').trim();
+    final country = (commercialCountry ?? '').trim();
+
+    final base = street.isNotEmpty
+        ? street
+        : (delivery.isNotEmpty ? delivery : '');
+
+    final candidates = <String>[];
+    if (base.isNotEmpty) {
+      // La calle a veces ya trae ciudad/estado/ZIP concatenados.
+      candidates.addAll(
+        base
+            .split(',')
+            .map((e) => e.trim())
+            .where((e) => e.isNotEmpty),
+      );
+    }
+    if (city.isNotEmpty) candidates.add(city);
+    final stateOrZone = state.isNotEmpty ? state : zone;
+    if (stateOrZone.isNotEmpty) candidates.add(stateOrZone);
+    if (zip.isNotEmpty) candidates.add(zip.split('-').first);
+    if (country.isNotEmpty) candidates.add(country);
+
+    return _dedupeAddressParts(candidates).join(', ').toUpperCase();
+  }
+
+  /// Evita "Illinois, IL, United States" / ZIP/país repetidos.
+  static List<String> _dedupeAddressParts(List<String> parts) {
+    final out = <String>[];
+    for (final raw in parts) {
+      final part = raw.trim().replaceAll(RegExp(r'\s+'), ' ');
+      if (part.isEmpty) continue;
+      if (out.any((existing) => _addressPartsOverlap(existing, part))) {
+        continue;
+      }
+      out.add(part);
+    }
+    return out;
+  }
+
+  static bool _addressPartsOverlap(String a, String b) {
+    final x = a.trim().toLowerCase();
+    final y = b.trim().toLowerCase();
+    if (x.isEmpty || y.isEmpty) return false;
+    if (x == y) return true;
+
+    // "IL 60139" vs "60139" / "IL"
+    final xTokens = x.split(RegExp(r'[\s,/]+')).where((t) => t.isNotEmpty);
+    final yTokens = y.split(RegExp(r'[\s,/]+')).where((t) => t.isNotEmpty);
+    if (xTokens.length == 1 && yTokens.contains(x)) return true;
+    if (yTokens.length == 1 && xTokens.contains(y)) return true;
+
+    // Contención solo con textos >= 4 chars (evita "CA" dentro de "Chicago")
+    if (x.length >= 4 && y.length >= 4 && (x.contains(y) || y.contains(x))) {
+      return true;
+    }
+
+    // Abreviatura vs nombre de estado (IL ↔ Illinois)
+    final xn = _normalizeRegionToken(x);
+    final yn = _normalizeRegionToken(y);
+    if (xn != null && yn != null && xn == yn) return true;
+    if (xn != null && (xn == y || yTokens.contains(xn))) return true;
+    if (yn != null && (yn == x || xTokens.contains(yn))) return true;
+
+    return false;
+  }
+
+  /// Normaliza abreviatura/nombre de estado US a un token canónico.
+  static String? _normalizeRegionToken(String raw) {
+    final t = raw.trim().toLowerCase().replaceAll('.', '');
+    if (t.isEmpty) return null;
+    const states = <String, String>{
+      'al': 'alabama',
+      'ak': 'alaska',
+      'az': 'arizona',
+      'ar': 'arkansas',
+      'ca': 'california',
+      'co': 'colorado',
+      'ct': 'connecticut',
+      'de': 'delaware',
+      'fl': 'florida',
+      'ga': 'georgia',
+      'hi': 'hawaii',
+      'id': 'idaho',
+      'il': 'illinois',
+      'in': 'indiana',
+      'ia': 'iowa',
+      'ks': 'kansas',
+      'ky': 'kentucky',
+      'la': 'louisiana',
+      'me': 'maine',
+      'md': 'maryland',
+      'ma': 'massachusetts',
+      'mi': 'michigan',
+      'mn': 'minnesota',
+      'ms': 'mississippi',
+      'mo': 'missouri',
+      'mt': 'montana',
+      'ne': 'nebraska',
+      'nv': 'nevada',
+      'nh': 'new hampshire',
+      'nj': 'new jersey',
+      'nm': 'new mexico',
+      'ny': 'new york',
+      'nc': 'north carolina',
+      'nd': 'north dakota',
+      'oh': 'ohio',
+      'ok': 'oklahoma',
+      'or': 'oregon',
+      'pa': 'pennsylvania',
+      'ri': 'rhode island',
+      'sc': 'south carolina',
+      'sd': 'south dakota',
+      'tn': 'tennessee',
+      'tx': 'texas',
+      'ut': 'utah',
+      'vt': 'vermont',
+      'va': 'virginia',
+      'wa': 'washington',
+      'wv': 'west virginia',
+      'wi': 'wisconsin',
+      'wy': 'wyoming',
+      'dc': 'district of columbia',
+      'usa': 'united states',
+      'us': 'united states',
+      'united states of america': 'united states',
+      'united states': 'united states',
+    };
+    if (states.containsKey(t)) return states[t];
+    if (states.containsValue(t)) return t;
+    return null;
   }
 
   /// Obtiene los emails del catálogo como lista

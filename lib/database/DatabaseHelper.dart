@@ -242,9 +242,28 @@ class DatabaseHelper {
         whereArgs: [id]);
   }
 
+  /// Asegura columnas de foto de usuario / logo de compañía en login_data.
+  static Future<void> ensureLoginDataImageColumns() async {
+    final db = await UserDatabase.database;
+    try {
+      final cols = await db.rawQuery('PRAGMA table_info(login_data)');
+      final names = cols.map((c) => c['name']?.toString()).toSet();
+      if (!names.contains('user_image')) {
+        await db.execute('ALTER TABLE login_data ADD COLUMN user_image TEXT');
+      }
+      if (!names.contains('company_logo')) {
+        await db
+            .execute('ALTER TABLE login_data ADD COLUMN company_logo TEXT');
+      }
+    } catch (e) {
+      print('⚠️ ensureLoginDataImageColumns: $e');
+    }
+  }
+
   /// Inserta o actualiza los datos de login
   static Future<int> saveLoginData(Map<String, dynamic> loginData) async {
     final db = await UserDatabase.database;
+    await ensureLoginDataImageColumns();
 
     // Verificar si ya existe un registro para este usuario
     final existing = await db.query('login_data',
